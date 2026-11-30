@@ -5807,17 +5807,6 @@ export async function onRequest(context) {
       const toMs   = parseBound(to,   true)
       if (isNaN(fromMs) || isNaN(toMs) || toMs < fromMs) return err('Invalid date range', 400)
 
-      // A ceiling on one request, not a statement about how much the archive
-      // holds (that is archive_retention_days, 35 today). Kept well above the
-      // real window so raising the setting does not silently start rejecting
-      // reports, and low enough that an unbounded-looking range is still
-      // refused -- D1 bills rows SCANNED and the free plan FAILS past 5,000,000
-      // a day rather than warning.
-      const MAX_WINDOW_DAYS = 200
-      if (toMs - fromMs > MAX_WINDOW_DAYS * 86400000) {
-        return err(`Archive range is limited to ${MAX_WINDOW_DAYS} days`, 400)
-      }
-
       // Same scope rule as every other report: a store login sees its own
       // stores and nothing else.
       const scope        = await scopedStoreIds(db, session)
@@ -5831,6 +5820,44 @@ export async function onRequest(context) {
       } else if (scope !== null) {
         if (!scope.length) return json({ rows: [], cursor: null, done: true })
         storeIds = scope
+      }
+
+      // The date-window cap is the lever that protects D1's 5,000,000
+      // rows-read/day budget, which fails hard (every D1 read blocked until
+      // 00:00 UTC) rather than warning. D1 bills rows SCANNED, and
+      // task_record_archive is physically ordered by created_at_ms, so the cost
+      // depends entirely on whether a store filter is present:
+      //   - STORE-SCOPED read  -> uses idx_archive_store_created
+      //     (store_id, created_at_ms) and touches only that store's rows in the
+      //     range. Cheap, so the whole archive horizon is allowed.
+      //   - ALL-STORES read (storeIds === null: an admin/back-office user with
+      //     no store filter) has no usable index and scans EVERY row in the
+      //     date range -- ~675k rows per report across the full ~49-day archive.
+      //     A handful of those exhausts the daily budget and blocks all D1 reads
+      //     (observed 2026-11-25 and 2026-11-30). So an all-stores archive read
+      //     is capped to a short window; wider history must be pulled per store.
+      let horizonDays = 49
+      try {
+        const sRows = await db.select('app_settings', {
+          select: 'key,value',
+          key: 'in.(scan_record_retention_days,archive_retention_days)'
+        })
+        const sv = Object.fromEntries((sRows || []).map(r => [r.key, Number(r.value)]))
+        const liveDays = Number.isFinite(sv.scan_record_retention_days) ? sv.scan_record_retention_days : 14
+        const archDays = Number.isFinite(sv.archive_retention_days)     ? sv.archive_retention_days     : 35
+        horizonDays = liveDays + archDays
+      } catch { /* keep the 49-day default */ }
+      const STORE_MAX_DAYS      = horizonDays + 7   // indexed per store, cheap
+      const ALL_STORES_MAX_DAYS = 31                // full scan, must stay small
+      const maxDays = storeIds === null
+        ? Math.min(ALL_STORES_MAX_DAYS, STORE_MAX_DAYS)
+        : STORE_MAX_DAYS
+      if (toMs - fromMs > maxDays * 86400000) {
+        return err(
+          storeIds === null
+            ? `For older records across all stores, pick a single store or a date range of at most ${maxDays} days. Longer history is available one store at a time.`
+            : `Archive range is limited to ${maxDays} days.`,
+          400)
       }
 
       // Keyset on the primary key (created_at_ms, id). The table is WITHOUT

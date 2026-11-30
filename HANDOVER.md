@@ -925,3 +925,29 @@ for all three scripts. Commit `416c8bd` on `main`.
 `deploy-scripts.ps1`, then re-run the three `--to` test sends. If it still
 fails, it is the live config's `username` value — check it is
 `buyingadmin@supplychain1.ie` (re-run `setup-email-configs.py` to reset it).
+
+---
+
+## D1 rows-read budget: cap all-stores archive reports (2026-11-30)
+
+D1 hit the 5,000,000 rows-read/day free-tier cap again and blocked all archive
+reads until 00:00 UTC 1 Dec. Cause: the Reports page archive read
+(`/reports/archive`) scanned the whole ~675k-row archive on every **all-stores**
+report with a wide date range — D1 bills rows scanned, and with no store filter
+there is no usable index, so ~7-8 such reports exhaust the day's budget. (The
+25 Nov incident was the aging report; that was separately fixed with a partial
+index on 26 Nov and is cheap now.)
+
+Fix (deployed via main): the archive window cap now depends on scope.
+- Store-scoped reads use the (store_id, created_at_ms) index and stay cheap, so
+  they keep the full archive horizon (live + archive retention + 7 days).
+- All-stores reads (admin/back-office with no store filter) are capped to 31
+  days; for older history the user picks a single store. Clear 400 message
+  tells them which. Replaces the old flat 200-day cap that let a single
+  all-stores report scan the entire archive.
+- Reports.jsx now surfaces the server's 400 message (toast) instead of silently
+  showing an empty archive.
+
+No D1 reads were needed for the fix; it deploys as code. Real per-query numbers,
+when wanted, are in Cloudflare dashboard -> D1 -> homesavers-archive -> Metrics,
+or `wrangler d1 insights homesavers-archive --sort-by reads` from the PC.

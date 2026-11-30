@@ -632,6 +632,7 @@ function HQReports() {
       }
       const res  = await authedFetch(`/api/reports/archive?${ap}`)
       const page = await res.json()
+      if (!res.ok) throw new Error(page?.error || `Archive read failed (${res.status})`)
       out.push(...(page.rows || []))
       if (!page.cursor) break
       cursor = page.cursor
@@ -806,6 +807,7 @@ function HQReports() {
           if (i > 0) await sleep(150)
           const res  = await authedFetch(`/api/reports/archive?${ap}`)
           const page = await res.json()
+          if (!res.ok) throw new Error(page?.error || `Archive read failed (${res.status})`)
           archived.push(...(page.rows || []))
           if (!page.cursor) break
           aCursor = page.cursor
