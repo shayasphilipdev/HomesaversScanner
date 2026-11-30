@@ -180,6 +180,14 @@ export default function TaskForm({ taskType, storeId, onSaved }) {
     case 'K': return <>{reminder}<TaskKForm storeId={storeId} onSaved={onSaved} /></>
     case 'M': return <>{reminder}<TaskMForm storeId={storeId} onSaved={onSaved} /></>
     case 'N': return <>{reminder}<TaskNForm storeId={storeId} onSaved={onSaved} /></>
+    // PO to Order is recorded on the Department Scan page (PO to Order switch).
+    case 'O': return (
+      <div className="card"><div className="card-body">
+        <p><strong>PO to Order is recorded on Department Scan.</strong></p>
+        <p className="note">Scan the product, enter the cases to order, then Save.</p>
+        <a className="btn btn-primary" href="/dept-scan?mode=po">Open PO to Order</a>
+      </div></div>
+    )
     default:  return <div className="card"><div className="card-body">No form registered for {taskType}.</div></div>
   }
 }

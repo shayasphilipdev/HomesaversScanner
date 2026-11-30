@@ -9,6 +9,7 @@
 export const TASK_FORMS = {
   K: { name: 'Price Check',          implemented: true,  warning: null },
   J: { name: 'Department Check',     implemented: true,  warning: null },
+  O: { name: 'PO to Order',          implemented: true,  warning: null },
   M: { name: 'Routine Expiry Sweep', implemented: true,  warning: null },
   B: { name: 'Non-Scans',            implemented: true,  warning: null },
   C: { name: 'Wrong Prices',         implemented: true,  warning: null },
@@ -38,7 +39,7 @@ export const TASK_FORMS = {
 //
 // Was STORE_CLEARABLE. "Clear" is gone from the product: there is one action,
 // Archive, and it is reversible.
-export const STORE_ARCHIVABLE = new Set(['J', 'K', 'M', 'H'])
+export const STORE_ARCHIVABLE = new Set(['J', 'K', 'M', 'H', 'O'])
 
 // NOTE: there is deliberately NO task-type set for permanent delete any more.
 //

@@ -158,7 +158,7 @@ async function authenticate(request, env) {
 // buying_head · admin.
 // Bumped by hand when a deploy needs to be verifiable from outside; returned
 // by the public GET /ping so `curl .../api/ping` says which build is live.
-const API_REVISION   = '2026-11-26-aging-partial-index'
+const API_REVISION   = '2026-11-30-po-to-order'
 
 const STORE_ROLES    = ['sales_assistant', 'supervisor', 'assistant_store_manager', 'store_manager']
 const BO_ROLES       = ['area_manager', 'support_admin', 'buying_manager', 'buying_head', 'admin']
@@ -5206,6 +5206,16 @@ export async function onRequest(context) {
         return err('details must be a JSON object', 400)
       }
 
+      // PO to Order (O): a Department Check scan plus the number of cases to
+      // order. Whole cases only -- no decimals, no zero.
+      if (body.task_type === 'O') {
+        const q = Number(body.quantity)
+        if (!Number.isInteger(q) || q < 1 || q > 99999) {
+          return err('Cases to order must be a whole number from 1 to 99999', 400)
+        }
+        body.quantity = q
+      }
+
       const now = new Date().toISOString()
 
       // Department Check safety net: the client already resolves item_group
@@ -5494,7 +5504,7 @@ export async function onRequest(context) {
       // what changed). Writes an activity event for the audit trail.
       if (Object.prototype.hasOwnProperty.call(updates, 'task_type')) {
         if (!isBO) return err('Not allowed to change task type', 403)
-        const VALID_TYPES = ['A','B','C','D','E','F','G','H','I','J','K','M','N']
+        const VALID_TYPES = ['A','B','C','D','E','F','G','H','I','J','K','M','N','O']
         if (!VALID_TYPES.includes(updates.task_type)) return err('Invalid task type', 400)
         // Read the current type before the update so we can write a precise event.
         const [existing] = await db.select('task_records', { select: 'task_type', id: `eq.${id}`, limit: '1' })
@@ -5635,7 +5645,7 @@ export async function onRequest(context) {
         if (filter['store_id']) preFilter['store_id'] = filter['store_id']
         const [pre] = await db.select('task_records', preFilter)
         if (!pre) return err('Record not found or not allowed', 404)
-        const isUndoableScan = pre.status === 'pending' && ['J', 'K', 'H'].includes(pre.task_type)
+        const isUndoableScan = pre.status === 'pending' && ['J', 'K', 'H', 'O'].includes(pre.task_type)
         if (!isUndoableScan) {
           return err('Only an administrator can permanently delete a record. Use Archive instead.', 403)
         }
