@@ -4138,14 +4138,25 @@ scanning) and the DB size alarm crossing 60%+.
 
 ---
 
-## Pending — to start Monday 2026-11-30 (not researched, not started)
+## Done 2026-11-30 (were pending)
 
-1. **New task "PO to Order".** Same as Department Check, plus one field: case
-   quantity to order (whole number, no decimals).
-2. **B: → SFTP order files.** On Mondays and Thursdays only, check a specific B:
-   folder (path to confirm); copy any files to the SFTP `Outbound/New Order`
-   folder, then delete them from B: so they are never sent twice. Email a
-   confirmation to Chamya and the user.
+1. **PO to Order (task O)** — DONE, live (commit 32e364b). A switch on
+   Department Scan (`/dept-scan?mode=po`); "Cases to order" box, default 1,
+   whole numbers; a scan saves at once with that value, then the box resets.
+   Stored in `task_records.quantity`; `task_types` row O added. ("L" was
+   taken by an old inactive Expiry Date Check.) Not yet tried on a handheld.
+2. **B&M order files** — DONE, live (commit 81e90c1), `scripts/bm-orders.py`,
+   same SFTP login as `sync-bm-daily.py`:
+   - `send`: `B:\Buying Team\B&M SFTP FOLDER\New Order` → SFTP
+     `Outbound File/New Orders`; size checked, then deleted from B:. Task
+     "Homesavers B&M Orders Send": Mon+Thu every 5 min 10:00–13:00, then every
+     30 min to 17:00 (end time assumed). B&M collect every 15 min.
+   - `rejected`: SFTP `Outbound File/Rejected Orders` → `B:\...\Rejected
+     Orders`; left on SFTP, each file copied once (state in
+     `C:\Homesavers\state\bm-rejected-copied.json`). Task "Homesavers B&M
+     Rejected Orders": Mon–Fri 14:00 and 19:00.
+   - Emails Shayas + Chamya when anything is sent, copied or fails; an empty
+     folder sends nothing. Log: `C:\Homesavers\logs\bm-orders.log`.
 
 ---
 
