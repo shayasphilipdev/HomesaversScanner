@@ -4214,18 +4214,6 @@ scanning) and the DB size alarm crossing 60%+.
   normal operation (mostly the since-fixed reload-after-save pattern). Any
   new feature touching bulk data or firing on a high-frequency action should
   be checked against these before shipping.
-- **[Price Intelligence project — not the scanner] Supabase Disk IO Budget
-  depleting** *(alert received 2026-11-30)*. The **HomesaversHPIProject1**
-  Supabase project (ref `xxfsugpigsinqurzvmzt`, the Price Intelligence app —
-  **separate** from the scanner project `eggspkdengnxktwkdwpw`) is using more
-  Disk IO than its compute add-on can sustain. When the Disk IO Budget is fully
-  spent: request response times rise, CPU climbs from IO wait, and the instance
-  can become unresponsive. Watch-out / actions: check daily and hourly Disk IO
-  in the Supabase dashboard for that project; identify the heavy-IO workload
-  (large sequential scans, un-indexed queries, or a bulk sync) and add indexes
-  or batch/throttle it; if the usage is legitimate, bump the compute add-on a
-  tier. Tracked here because this is the shared ops log; belongs in the Price
-  Intelligence project's own status doc once that repo is to hand.
 
 ---
 
