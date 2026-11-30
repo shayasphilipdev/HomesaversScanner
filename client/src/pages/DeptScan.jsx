@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { createTaskRecord, deleteTaskRecord, scanLookupOrNull } from '../lib/api.js'
 import ScannerInput from '../components/forms/ScannerInput.jsx'
 import { useStore } from '../App.jsx'
@@ -162,6 +162,16 @@ export default function DeptScan() {
   const navigate = useNavigate()
 
   const storeId = currentStoreId || session.storeId || null
+
+  // Two modes on one page: Department Check (J) and PO to Order (O). PO to
+  // Order is the same scan loop plus a "Cases" box (default 1). A scan still
+  // saves on the spot, with whatever the box holds; the box then goes back to 1.
+  // Refs, because handleConfirm is memoised and must read the current values.
+  const [searchParams] = useSearchParams()
+  const [mode, setMode]   = useState(searchParams.get('mode') === 'po' ? 'O' : 'J')
+  const [cases, setCases] = useState('1')
+  const modeRef  = useRef(mode);  modeRef.current  = mode
+  const casesRef = useRef(cases); casesRef.current = cases
 
   const [code, setCode]   = useState('')
   const [rows, setRows]   = useState([])
@@ -343,7 +353,17 @@ export default function DeptScan() {
       soundInvalid()
       setRows(prev => [{ key: `bad-${now}`, barcode: scanned, status: 'invalid', reason }, ...prev].slice(0, MAX_ROWS))
       setCode('')
-      logEvent(`scan-invalid-${reason}`, { task: 'J', code: scanned, store: storeId })
+      logEvent(`scan-invalid-${reason}`, { task: modeRef.current, code: scanned, store: storeId })
+      return
+    }
+
+    // PO to Order: the cases must be a whole number before anything is saved.
+    const taskType = modeRef.current
+    const qty = taskType === 'O' ? Number(casesRef.current) : null
+    if (taskType === 'O' && (!Number.isInteger(qty) || qty < 1 || qty > 99999)) {
+      soundFailed()
+      setCode('')
+      setError('Cases must be a whole number (1 or more) — fix it, then scan again.')
       return
     }
 
@@ -368,7 +388,7 @@ export default function DeptScan() {
       // EVERY scan reads as a duplicate of the last one (not the gun's fault,
       // but its own guard doing exactly what it's for) would look identical
       // to "nothing was scanned at all" from the server's side.
-      logEvent('scan-duplicate', { task: 'J', code: scanned, store: storeId })
+      logEvent('scan-duplicate', { task: taskType, code: scanned, store: storeId })
       return
     }
 
@@ -382,7 +402,7 @@ export default function DeptScan() {
       soundDup()
       setRows(prev => [{ key: `dup-${now}`, barcode: scanned, status: 'dup' }, ...prev].slice(0, MAX_ROWS))
       setCode('')
-      logEvent('scan-duplicate', { task: 'J', code: scanned, store: storeId })
+      logEvent('scan-duplicate', { task: taskType, code: scanned, store: storeId })
       return
     }
 
@@ -405,7 +425,7 @@ export default function DeptScan() {
     const rowKey = `r-${now}-${gen}`
     // The row goes up before the network is touched, so the operator sees the
     // scan register immediately rather than after a round trip.
-    setRows(prev => [{ key: rowKey, barcode: scanned, status: 'saving', resolveCode }, ...prev].slice(0, MAX_ROWS))
+    setRows(prev => [{ key: rowKey, barcode: scanned, status: 'saving', resolveCode, qty }, ...prev].slice(0, MAX_ROWS))
     setCode('')
     setBusy(true)
     setError('')
@@ -423,8 +443,9 @@ export default function DeptScan() {
     let info = null, price = null, dept = null, name = null, lookupFailed = false
     try {
       const res = await createTaskRecord({
-        task_type:       'J',
+        task_type:       taskType,
         store_id:        storeId,
+        ...(taskType === 'O' ? { quantity: qty } : {}),
         // product_code keeps the RAW scan (including an "RB1" reduced-sticker
         // prefix) for the audit trail — it is what the gun actually sent, which
         // is what makes a misconfigured or sticker-fed handheld detectable.
@@ -481,6 +502,8 @@ export default function DeptScan() {
       // Queued and saved both resolve here without throwing -- see soundQueued
       // above for why they must not sound/feel the same.
       if (res?.queued) soundQueued(); else soundSaved()
+      // Back to the default for the next product.
+      if (taskType === 'O') setCases('1')
     } catch (e) {
       setRows(prev => prev.map(r => r.key === rowKey ? { ...r, status: 'failed', dept: null, name: null, info: null, price: null, lookupFailed: false } : r))
       setError(e?.message || 'Could not save')
@@ -573,6 +596,44 @@ export default function DeptScan() {
     }
   }
 
+  // Switching mode starts a clean list: the count, the duplicate guards and Undo
+  // all belong to one kind of check. Refused while a save is still in flight,
+  // because clearing the rows would orphan its result.
+  const switchMode = (m) => {
+    if (m === mode || busy) return
+    setMode(m)
+    setRows([])
+    setCases('1')
+    setError('')
+    setCode('')
+    seenRef.current = new Set()
+    lastCodeRef.current = ''
+    lastAtRef.current   = 0
+    setResetSignal(n => n + 1)
+  }
+
+  // Enter in the Cases box hands focus straight back to the scan box, so the
+  // next trigger-pull lands there and not in Cases.
+  const focusScanBox = () => {
+    const box = document.querySelector('input.scan-input')
+    if (box) { try { box.focus({ preventScroll: true }) } catch { box.focus() } }
+  }
+
+  const modeBtn = (m, label) => (
+    <button
+      type="button"
+      onPointerDown={e => e.preventDefault()}
+      onMouseDown={e => e.preventDefault()}
+      onClick={() => switchMode(m)}
+      style={{
+        height: 28, padding: '0 10px', border: 'none', cursor: 'pointer',
+        fontSize: 12.5, fontWeight: 700, whiteSpace: 'nowrap',
+        background: mode === m ? 'var(--green)' : 'var(--bg-soft)',
+        color: mode === m ? '#fff' : 'inherit',
+      }}
+    >{label}</button>
+  )
+
   const latest = rows[0]
   // Queued scans count too. undoLast already knows how to pull one back out of
   // the outbox (its `previousStatus === 'queued'` branch), but this gate only
@@ -623,10 +684,13 @@ export default function DeptScan() {
             fontSize: 13, fontWeight: 700, cursor: 'pointer',
           }}
         >← Back</button>
-        <strong style={{
-          fontSize: 13, minWidth: 0,
-          whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-        }}>Department Check</strong>
+        <div style={{
+          display: 'flex', flexShrink: 0, overflow: 'hidden',
+          border: '1px solid var(--border-strong)', borderRadius: 7,
+        }}>
+          {modeBtn('J', 'Dept Check')}
+          {modeBtn('O', 'PO to Order')}
+        </div>
         {queuedCount > 0 && (
           <span style={{
             marginLeft: 'auto', flexShrink: 0,
@@ -684,6 +748,11 @@ export default function DeptScan() {
             }}>
               {latest.status === 'saving' ? '…' : (latest.dept || 'No department')}
             </span>
+            {latest.qty != null && (
+              <span style={{ fontSize: 16, fontWeight: 800, color: 'var(--green)', marginLeft: 8 }}>
+                × {latest.qty} {latest.qty === 1 ? 'case' : 'cases'}
+              </span>
+            )}
             <span className="note" style={{ fontSize: 13, marginLeft: 8 }}>
               · {latest.name || latest.barcode}
             </span>
@@ -700,6 +769,44 @@ export default function DeptScan() {
           </span>
         )}
       </div>
+
+      {/* PO to Order only: cases for the NEXT scan. Default 1; whole numbers. */}
+      {mode === 'O' && (
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0,
+          padding: '6px 10px 0',
+        }}>
+          <label htmlFor="po-cases" style={{ fontSize: 14, fontWeight: 700 }}>Cases to order</label>
+          <input
+            id="po-cases"
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            value={cases}
+            onChange={e => {
+              const v = e.target.value.replace(/\D/g, '')
+              // A barcode scanned while this box had focus arrives here as a
+              // long burst of digits. Never let it become an order quantity.
+              if (v.length > 4) {
+                setCases('1')
+                setError('That was a barcode, not cases — scan it again.')
+                soundFailed()
+                focusScanBox()
+                return
+              }
+              setCases(v)
+            }}
+            onFocus={e => e.target.select()}
+            onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); focusScanBox() } }}
+            onBlur={() => { if (!cases) setCases('1') }}
+            style={{
+              width: 80, height: 34, fontSize: 18, fontWeight: 800, textAlign: 'center',
+              border: '2px solid var(--green)', borderRadius: 8,
+            }}
+          />
+          <span className="note" style={{ fontSize: 12 }}>then press Enter and scan</span>
+        </div>
+      )}
 
       {/* The scan box. It has to exist and stay focused — that is the only way
           this hardware delivers a scan — but the operator never needs to read

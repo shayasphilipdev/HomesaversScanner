@@ -567,7 +567,7 @@ function HQReports() {
       // Department Check (J), Price Check (K), Stock Count (H), Routine Expiry
       // Sweep (M) — the user can add those manually. A sweep logs one record
       // per product, so leaving M in the default selection floods this report.
-      if (isBO) setTaskTypeIds(tt.map(t => t.code).filter(c => !['J', 'K', 'H', 'M'].includes(c)))
+      if (isBO) setTaskTypeIds(tt.map(t => t.code).filter(c => !['J', 'K', 'H', 'M', 'O'].includes(c)))
     }).catch(() => setTaskTypes([]))
     // Always load stores so the Store column can show names for all users (N12).
     // The store filter UI is only shown for back-office users below.
