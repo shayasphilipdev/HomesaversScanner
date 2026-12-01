@@ -4158,6 +4158,25 @@ scanning) and the DB size alarm crossing 60%+.
    - Emails Shayas + Chamya when anything is sent, copied or fails; an empty
      folder sends nothing. Log: `C:\Homesavers\logs\bm-orders.log`.
 
+## Done 2026-12-01
+
+1. **PO to Order list** — the scan list shows a **Cases** column after
+   Product Desc (PO mode only). B&M order emails number each file 1, 2, 3.
+   Commit c60b2d4.
+2. **Report email schedules recreated** — they were lost in the November PC
+   rebuild (no runs since 10 Nov apart from tests). Now on this PC, running
+   pythonw from `C:\Homesavers\scripts`, as user "buying 1":
+   - "Homesavers Aging Report" — Wed 08:00
+   - "Homesavers Dept Check Area Managers Thu" — Thu 08:00 `--period mid-week`
+   - "Homesavers Dept Check Area Managers Mon" — Mon 08:00 `--period full-week`
+   - "Homesavers Dept Check Weekly" (Jeff) — Mon 09:00
+   Dept Check emails follow the 3-week cycle (FMCG / none / rest, anchor
+   2026-11-16 = FMCG); a no-check week sends nothing. Dry runs all passed.
+3. **Discussed, not built:** a Save button for PO to Order (scan first, then
+   cases, then Save). Cost: +1 tap per item (0 if the next scan saves the
+   waiting one), ~1–2 s per item, no extra system load; cursor must return to
+   the scan box after Save. Waiting on the business's decision.
+
 ---
 
 ## 12. Known issues / watch-outs
