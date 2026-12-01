@@ -872,7 +872,7 @@ export default function DeptScan() {
         <table style={{ borderCollapse: 'collapse', fontSize: 12, whiteSpace: 'nowrap', minWidth: '100%' }}>
           <thead>
             <tr>
-              {['Product Id', 'Product Desc', 'Selling Price', 'Department', 'Product Status',
+              {['Product Id', 'Product Desc', ...(mode === 'O' ? ['Cases'] : []), 'Selling Price', 'Department', 'Product Status',
                 'Product Active', 'Barcode Active', 'Barcode', 'Supplier']
                 .map(h => (
                   <th key={h} style={{
@@ -890,6 +890,8 @@ export default function DeptScan() {
                 padding: '6px 10px', borderBottom: '1px solid var(--border-soft)',
                 maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis',
               }
+              // PO to Order adds a Cases column, so message cells span one more.
+              const span = mode === 'O' ? 8 : 7
               // A failed SAVE must never read as a success, and this has to be
               // tested before the branches below: a row whose lookup also
               // failed would otherwise fall through and announce "Saved —
@@ -902,7 +904,7 @@ export default function DeptScan() {
               if (r.status === 'failed') {
                 return (
                   <tr key={r.key}>
-                    <td colSpan={7} style={{ ...td, color: 'var(--red)', fontWeight: 700 }}>
+                    <td colSpan={span} style={{ ...td, color: 'var(--red)', fontWeight: 700 }}>
                       Not saved — scan this one again
                     </td>
                     <td style={{ ...td, fontFamily: 'monospace' }}>{r.barcode}</td>
@@ -918,7 +920,7 @@ export default function DeptScan() {
               if (r.status === 'invalid') {
                 return (
                   <tr key={r.key}>
-                    <td colSpan={7} style={{ ...td, color: 'var(--red)', fontWeight: 700 }}>
+                    <td colSpan={span} style={{ ...td, color: 'var(--red)', fontWeight: 700 }}>
                       {r.reason === 'url'
                         ? "Not a real barcode — that's a website link, scan the product's own barcode"
                         : r.reason === 'no-digit'
@@ -938,7 +940,7 @@ export default function DeptScan() {
               if (r.status !== 'dup' && !r.info) {
                 return (
                   <tr key={r.key}>
-                    <td colSpan={7} style={{ ...td, color: 'var(--amber)', fontWeight: 600 }}>
+                    <td colSpan={span} style={{ ...td, color: 'var(--amber)', fontWeight: 600 }}>
                       {r.status === 'saving' ? 'Looking up…'
                         // No signal, so we never got to ask. The product may be
                         // perfectly well known — the details fill in on sync.
@@ -954,7 +956,7 @@ export default function DeptScan() {
               if (r.status === 'dup') {
                 return (
                   <tr key={r.key} style={{ opacity: .6 }}>
-                    <td colSpan={7} style={{ ...td, color: 'var(--amber)' }}>Duplicate — not saved again</td>
+                    <td colSpan={span} style={{ ...td, color: 'var(--amber)' }}>Duplicate — not saved again</td>
                     <td style={{ ...td, fontFamily: 'monospace' }}>{r.barcode}</td>
                     <td style={td} />
                   </tr>
@@ -964,6 +966,9 @@ export default function DeptScan() {
                 <tr key={r.key}>
                   <td style={{ ...td, fontFamily: 'monospace' }}>{r.info.ean_barcode || '—'}</td>
                   <td style={td} title={r.info.item_name || ''}>{r.info.item_name || '—'}</td>
+                  {mode === 'O' && (
+                    <td style={{ ...td, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{r.qty ?? '—'}</td>
+                  )}
                   <td style={{ ...td, fontVariantNumeric: 'tabular-nums' }}>{euro(r.price?.sale_rate)}</td>
                   <td style={{ ...td, fontWeight: 700 }}>{r.price?.item_group || '—'}</td>
                   <td style={td}>{r.price?.product_type || '—'}</td>

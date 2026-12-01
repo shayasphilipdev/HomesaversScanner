@@ -182,11 +182,11 @@ def run_send(dry):
     if sent:
         lines += [f"These order files were sent to B&M's SFTP (Outbound File/New Orders) at {stamp}"
                   " and removed from the B: New Order folder:", ""]
-        lines += [f"  - {n} ({s:,} bytes)" for n, s in sent]
+        lines += [f"  {i}. {n} ({s:,} bytes)" for i, (n, s) in enumerate(sent, 1)]
         lines += ["", "B&M collect from that folder every 15 minutes."]
     if failed:
         lines += ["", "NOT sent - still on B:, will be tried again at the next run:", ""]
-        lines += [f"  - {n}: {why}" for n, why in failed]
+        lines += [f"  {i}. {n}: {why}" for i, (n, why) in enumerate(failed, 1)]
     subject = (f"B&M orders sent - {len(sent)} file(s)" if not failed
                else f"B&M orders - {len(sent)} sent, {len(failed)} FAILED")
     mail_safely(subject, lines)
@@ -274,10 +274,10 @@ def run_rejected(dry):
     if copied:
         lines += ["B&M have put rejected order file(s) on the SFTP (Outbound File/Rejected Orders).",
                   "Copied to B:\\Buying Team\\B&M SFTP FOLDER\\Rejected Orders:", ""]
-        lines += [f"  - {n} ({s:,} bytes)" for n, s in copied]
+        lines += [f"  {i}. {n} ({s:,} bytes)" for i, (n, s) in enumerate(copied, 1)]
     if failed:
         lines += ["", "Could NOT be copied (will be tried again at the next run):", ""]
-        lines += [f"  - {n}: {why}" for n, why in failed]
+        lines += [f"  {i}. {n}: {why}" for i, (n, why) in enumerate(failed, 1)]
     mail_safely(f"B&M REJECTED orders - {len(copied)} file(s)"
                 + (f", {len(failed)} failed" if failed else ""), lines)
     return 1 if failed else 0
