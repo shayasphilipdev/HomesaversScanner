@@ -951,3 +951,55 @@ Fix (deployed via main): the archive window cap now depends on scope.
 No D1 reads were needed for the fix; it deploys as code. Real per-query numbers,
 when wanted, are in Cloudflare dashboard -> D1 -> homesavers-archive -> Metrics,
 or `wrangler d1 insights homesavers-archive --sort-by reads` from the PC.
+
+---
+
+## Admin → Settings · Usage cards expanded (2026-12-02)
+
+The Settings "Database capacity" + "Daily usage" cards are replaced by one
+compact **Usage · free-plan limits** card (admin only, still in Admin → Settings
+— no separate page).
+
+Charts (7 days), each showing today, peak with % of limit, and the 7-day total:
+- **Requests · Pages + Workers** vs 100,000/day — now adds the archiver Worker's
+  requests to Pages Functions (the limit is shared by both).
+- **D1 rows written** vs 100,000/day.
+- **D1 rows read** vs 5,000,000/day — THE missing chart; this is the limit that
+  blocked the account on 26 Nov. D1 figures are now account-wide (every D1
+  database summed), not just the archive.
+- The limit line is drawn only when the peak comes near it (≥ 50%); otherwise
+  the limit is written as "limit N/day · far above" so a tiny series isn't
+  flattened on the floor.
+
+Database cards (compact, ~3 across on a laptop, stacked on a phone):
+- **Supabase** card: database-size meter (vs 500 MB), storage meter (vs 1 GB),
+  table count, ~rows, and a collapsed Tables list (name · rows (about) · size,
+  largest first).
+- One card **per D1 database** (just `homesavers-archive` today): size vs 500 MB,
+  table count, today's rows read/written, a one-line description, and a collapsed
+  Tables name list. D1 account total shown vs 5 GB in the section heading.
+  Table names come from sqlite_master (names only — never counts rows, so the 5M
+  read budget is untouched).
+
+Backend: `/admin/capacity` and `/admin/cloudflare-usage` rewritten; both keep a
+**5-minute server-side copy** (module scope), and the Refresh button sends
+`?fresh=1` to skip it. "Checked <date, time>" shows next to Refresh. Each source
+failing (Cloudflare, a single D1 database, Supabase) shows its reason on that
+card/chart only — a dash, never a silent 0.
+
+New Postgres function **`usage_stats()`** (migration
+`supabase-migration-usage-stats.sql`): SECURITY DEFINER, read-only, uses
+pg_class.reltuples + pg_total_relation_size (no table is scanned or counted).
+NOTE (deviation): execute is granted to `service_role` AND `anon`, not
+service_role only, because the Worker reaches Supabase with the anon key (no
+service-role key is configured) — the same key get_capacity_stats already uses,
+and it is a server-side secret, never shipped to browsers. To make it strictly
+service_role-only, add SUPABASE_SERVICE_ROLE_KEY to the Worker, call the RPC with
+it, and drop the anon grant.
+
+Cloudflare token: the existing CLOUDFLARE_API_TOKEN already has **Account
+Analytics: Read** and **D1: Read** (proven — the current D1 size meter and D1
+analytics both work). The new table-name query uses the same D1: Read scope; if
+it turns out to need D1: Edit on some accounts, the per-card error will say so.
+No token change was needed. HPI (Price Intelligence) Cloudflare/Supabase were
+not touched.
