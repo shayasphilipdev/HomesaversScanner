@@ -17,65 +17,6 @@ function sbBearer(key) {
   return typeof key === 'string' && key.startsWith('eyJ') ? { 'Authorization': `Bearer ${key}` } : {}
 }
 
-// ── Admin "Usage" cards: 5-minute server cache + Cloudflare helpers ──────────
-// Workers keep module scope alive across requests on the same isolate, so a
-// cached copy makes repeated Settings opens almost free. The Refresh button
-// sends ?fresh=1 to skip it. The table-name query per D1 database is part of
-// this cached copy, so it is not re-run on every open.
-const USAGE_CACHE = {}
-const USAGE_TTL_MS = 5 * 60 * 1000
-function usageCacheGet(key, fresh) {
-  if (fresh) return null
-  const hit = USAGE_CACHE[key]
-  return hit && (Date.now() - hit.at) < USAGE_TTL_MS ? hit.data : null
-}
-function usageCacheSet(key, data) { USAGE_CACHE[key] = { at: Date.now(), data }; return data }
-
-function cfErrDetail(json, status) {
-  return json?.errors?.[0] ? `${json.errors[0].code}: ${json.errors[0].message}` : `HTTP ${status}`
-}
-// Cloudflare REST GET (D1 list / get-database), scoped to this account only.
-async function cfRest(env, pathPart) {
-  const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}${pathPart}`,
-    { headers: { 'Authorization': `Bearer ${env.CLOUDFLARE_API_TOKEN}` } })
-  const json = await res.json().catch(() => null)
-  return { ok: !!(res.ok && json?.success), status: res.status, json }
-}
-// Cloudflare GraphQL analytics POST. ok=true only when the query itself succeeded.
-async function cfGraphQL(env, query, variables) {
-  const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${env.CLOUDFLARE_API_TOKEN}`,
-      'Content-Type':  'application/json',
-      'Accept':        'application/json'
-    },
-    body: JSON.stringify({ query, variables })
-  })
-  const json = await res.json().catch(() => null)
-  return { ok: !!(res.ok && json && !json.errors), json, status: res.status }
-}
-// D1 table NAMES via the query endpoint. Reads sqlite_master only (a handful of
-// rows) — it never counts or scans a table, so it does not spend the 5M/day read
-// budget. Internal sqlite_ and _cf_ tables are left out.
-async function cfD1TableNames(env, dbId) {
-  const res = await fetch(
-    `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/d1/database/${dbId}/query`,
-    { method: 'POST',
-      headers: { 'Authorization': `Bearer ${env.CLOUDFLARE_API_TOKEN}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sql: "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name" })
-    })
-  const json = await res.json().catch(() => null)
-  if (!(res.ok && json?.success)) throw new Error(cfErrDetail(json, res.status))
-  const rows = json.result?.[0]?.results || json.result?.results || []
-  return rows.map(r => r.name)
-}
-// One plain sentence on what a D1 database holds.
-function d1Description(name) {
-  if (name === 'homesavers-archive') return 'The Department Check archive — older scan records and device logs moved out of the live database.'
-  return 'A D1 database in this Cloudflare account.'
-}
-
 function sb(env) {
   const url = env.SUPABASE_URL
   const key = env.SUPABASE_ANON_KEY
@@ -2981,166 +2922,218 @@ export async function onRequest(context) {
     // edited if the Supabase plan is upgraded.
     if (path === '/admin/capacity' && method === 'GET') {
       if (!isOnlyAdmin(session)) return err('Forbidden', 403)
-      const fresh = url.searchParams.get('fresh') === '1'
-      const cached = usageCacheGet('capacity', fresh)
-      if (cached) return json(cached)
-
+      // Call the SECURITY DEFINER RPC via PostgREST.
+      const rpcRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/get_capacity_stats`, {
+        method: 'POST',
+        headers: {
+          'apikey':         env.SUPABASE_ANON_KEY,
+          ...sbBearer(env.SUPABASE_ANON_KEY),
+          'Content-Type':   'application/json'
+        },
+        body: '{}'
+      })
+      if (!rpcRes.ok) return err(`Capacity RPC failed: ${await rpcRes.text()}`, 502)
+      const stats = await rpcRes.json()
       const settings = await db.select('app_settings', {
         select: 'key,value',
         key: 'in.(capacity_db_limit_bytes,capacity_storage_limit_bytes,capacity_d1_limit_bytes)'
       })
       const byKey = Object.fromEntries(settings.map(r => [r.key, Number(r.value) || 0]))
-      const DB_LIMIT      = byKey.capacity_db_limit_bytes      || 524288000      // 500 MB
-      const STORAGE_LIMIT = byKey.capacity_storage_limit_bytes || 1073741824     // 1 GB
-      const D1_DB_LIMIT   = 524288000                                            // 500 MB per D1 database (Cloudflare free)
-      const D1_ACCT_LIMIT = byKey.capacity_d1_limit_bytes      || 5368709120     // 5 GB per account
 
-      // ── Supabase: db size + per-table breakdown (usage_stats) and storage
-      //    (get_capacity_stats). Each is isolated — one failing leaves the other,
-      //    and the reason rides on that part only (never a silent 0).
-      const rpc = (fn) => fetch(`${env.SUPABASE_URL}/rest/v1/rpc/${fn}`, {
-        method: 'POST',
-        headers: { 'apikey': env.SUPABASE_ANON_KEY, ...sbBearer(env.SUPABASE_ANON_KEY), 'Content-Type': 'application/json' },
-        body: '{}'
-      })
-      const supabase = { db: null, storage: null, tables: null, rows_about: null, error: null, storage_error: null }
-      try {
-        const r = await rpc('usage_stats')
-        if (!r.ok) throw new Error((await r.text()).slice(0, 200))
-        const u = await r.json()
-        const tables = (u.tables || []).map(t => ({ name: t.name, rows: Number(t.rows) || 0, bytes: Number(t.total_bytes) || 0 }))
-        supabase.db = { used_bytes: Number(u.db_size_bytes) || 0, limit_bytes: DB_LIMIT }
-        supabase.tables = tables
-        supabase.rows_about = tables.reduce((s, t) => s + t.rows, 0)
-      } catch (e) { supabase.error = `usage_stats failed: ${String(e?.message || e).slice(0, 200)}` }
-      try {
-        const r = await rpc('get_capacity_stats')
-        if (!r.ok) throw new Error((await r.text()).slice(0, 200))
-        const s = await r.json()
-        supabase.storage = { used_bytes: Number(s.storage_bytes) || 0, limit_bytes: STORAGE_LIMIT, object_count: Number(s.storage_object_count) || 0 }
-        if (!supabase.db) supabase.db = { used_bytes: Number(s.db_size_bytes) || 0, limit_bytes: DB_LIMIT }
-      } catch (e) { supabase.storage_error = `storage stats failed: ${String(e?.message || e).slice(0, 200)}` }
-
-      // ── D1: every database in THIS account (the 5 GB total, and the 5M read /
-      //    100k write per-day ceilings, are per account — not per database).
-      //    list -> get-each (size + table count) -> table names. Per-card errors.
-      const d1 = { databases: [], total_used_bytes: 0, total_limit_bytes: D1_ACCT_LIMIT, db_limit_bytes: D1_DB_LIMIT, error: null }
-      if (!env.CLOUDFLARE_API_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) {
-        d1.error = 'CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not configured'
+      // D1 (the Department Check archive) is a second database this app
+      // depends on, and it has its own, separate 5 GB free-tier ceiling that
+      // Supabase's numbers say nothing about. A D1 binding only grants query
+      // access, not its own size -- reading usage back means asking the
+      // Cloudflare API for this specific database by id, same credentials
+      // already used for the Cloudflare-requests chart below. Best-effort:
+      // a missing var or an API error drops only this field, never the
+      // Supabase numbers the rest of this endpoint exists to serve -- but
+      // WHY it dropped is reported back rather than swallowed, because
+      // "not configured" and "token lacks D1 permission" need two different
+      // fixes and the Settings page has no other way to tell them apart.
+      let d1 = null, d1Error = null
+      if (!env.CLOUDFLARE_API_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID || !env.D1_ARCHIVE_DATABASE_ID) {
+        d1Error = 'CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID / D1_ARCHIVE_DATABASE_ID not configured'
       } else {
         try {
-          const list = await cfRest(env, '/d1/database?per_page=100')
-          if (!list.ok) throw new Error(cfErrDetail(list.json, list.status))
-          const dbs = list.json.result || []
-
-          // Today's rows read/written per database — one analytics call, best-effort.
-          const todayPerDb = {}
-          try {
-            const t0 = new Date(); t0.setUTCHours(0, 0, 0, 0)
-            const g = await cfGraphQL(env, `
-              query($acct:string,$since:string,$until:string){viewer{accounts(filter:{accountTag:$acct}){
-                d1AnalyticsAdaptiveGroups(limit:1000, filter:{datetime_geq:$since, datetime_leq:$until}){
-                  dimensions{databaseId} sum{rowsRead rowsWritten}}}}}`,
-              { acct: env.CLOUDFLARE_ACCOUNT_ID, since: t0.toISOString(), until: new Date(t0.getTime() + 86400000).toISOString() })
-            if (g.ok) for (const row of (g.json.data.viewer.accounts?.[0]?.d1AnalyticsAdaptiveGroups || [])) {
-              const id = row.dimensions.databaseId
-              todayPerDb[id] = { read: (todayPerDb[id]?.read || 0) + (row.sum?.rowsRead || 0),
-                                 written: (todayPerDb[id]?.written || 0) + (row.sum?.rowsWritten || 0) }
+          const d1Res = await fetch(
+            `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/d1/database/${env.D1_ARCHIVE_DATABASE_ID}`,
+            { headers: { 'Authorization': `Bearer ${env.CLOUDFLARE_API_TOKEN}` } }
+          )
+          const d1Json = await d1Res.json().catch(() => null)
+          if (d1Res.ok && d1Json?.success && d1Json.result) {
+            d1 = {
+              used_bytes:  Number(d1Json.result.file_size) || 0,
+              limit_bytes: byKey.capacity_d1_limit_bytes || 5368709120,
+              num_tables:  Number(d1Json.result.num_tables) || 0
             }
-          } catch { /* per-db today figures are best-effort */ }
-
-          for (const d of dbs) {
-            const entry = {
-              id: d.uuid, name: d.name, used_bytes: null, limit_bytes: D1_DB_LIMIT,
-              num_tables: null, table_names: null, table_names_error: null,
-              today_rows_read:    todayPerDb[d.uuid]?.read    ?? null,
-              today_rows_written: todayPerDb[d.uuid]?.written ?? null,
-              description: d1Description(d.name), error: null
-            }
-            try {
-              const got = await cfRest(env, `/d1/database/${d.uuid}`)
-              if (!got.ok) throw new Error(cfErrDetail(got.json, got.status))
-              entry.used_bytes = Number(got.json.result.file_size) || 0
-              entry.num_tables = Number(got.json.result.num_tables) || 0
-              d1.total_used_bytes += entry.used_bytes
-            } catch (e) { entry.error = `get database failed: ${String(e?.message || e).slice(0, 160)}` }
-            try { entry.table_names = await cfD1TableNames(env, d.uuid) }
-            catch (e) { entry.table_names_error = String(e?.message || e).slice(0, 160) }
-            d1.databases.push(entry)
+          } else {
+            // Cloudflare's error responses carry a code+message per entry
+            // (e.g. 10000 "Authentication error" when the token lacks scope,
+            // 7003 when the account/database id itself is wrong) -- surface
+            // it verbatim rather than a generic "failed", since the wording
+            // is the difference between "fix the token" and "fix the id".
+            const detail = d1Json?.errors?.[0]
+              ? `${d1Json.errors[0].code}: ${d1Json.errors[0].message}`
+              : `HTTP ${d1Res.status}`
+            d1Error = `Cloudflare API rejected the request (${detail})`
           }
         } catch (e) {
-          d1.error = `Cloudflare D1 unavailable: ${String(e?.message || e).slice(0, 200)}`
+          d1Error = `Network error calling Cloudflare API: ${e?.message || e}`
         }
       }
 
-      const payload = { computed_at: new Date().toISOString(), supabase, d1 }
-      return json(usageCacheSet('capacity', payload))
+      return json({
+        db: {
+          used_bytes:  Number(stats.db_size_bytes) || 0,
+          limit_bytes: byKey.capacity_db_limit_bytes || 524288000
+        },
+        storage: {
+          used_bytes:    Number(stats.storage_bytes) || 0,
+          limit_bytes:   byKey.capacity_storage_limit_bytes || 1073741824,
+          object_count:  Number(stats.storage_object_count) || 0
+        },
+        d1,
+        d1_error: d1Error,
+        computed_at: stats.computed_at
+      })
     }
 
-    // GET /admin/cloudflare-usage — the 7-day daily charts: total requests
-    // (Pages Functions + standalone Workers, 100k/day), D1 rows written
-    // (100k/day) and D1 rows read (5M/day). Account-wide, from Cloudflare's own
-    // GraphQL Analytics API. Admin-only, on demand (not polled), 5-min cached.
+    // GET /admin/cloudflare-usage — daily Worker/Pages Functions request
+    // counts for the last 7 days, straight from Cloudflare's own GraphQL
+    // Analytics API (not something Supabase or this app's own DB has any
+    // visibility into). Admin-only, loaded on demand from the Settings page
+    // rather than polled, so this monitoring feature doesn't itself add to
+    // the request volume it's tracking.
     if (path === '/admin/cloudflare-usage' && method === 'GET') {
       if (!isOnlyAdmin(session)) return err('Forbidden', 403)
       if (!env.CLOUDFLARE_API_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) {
         return err('CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not configured', 501)
       }
-      const fresh = url.searchParams.get('fresh') === '1'
-      const cached = usageCacheGet('cfUsage', fresh)
-      if (cached) return json(cached)
-
       const today = new Date(); today.setUTCHours(0, 0, 0, 0)
-      const since = new Date(today.getTime() - 6 * 86400000).toISOString()   // 7 days inclusive of today
-      const until = new Date(today.getTime() + 86400000).toISOString()       // exclusive upper bound
-      const dayList = () => { const a = []; for (let i = 6; i >= 0; i--) a.push(new Date(today.getTime() - i * 86400000).toISOString().slice(0, 10)); return a }
+      const since = new Date(today.getTime() - 6 * 86400000)   // 7 days inclusive of today
+      const until = new Date(today.getTime() + 86400000)       // exclusive upper bound
 
-      // Requests = Pages Functions + standalone Workers (the 100k/day free limit
-      // is shared by both). Two isolated queries; the Workers one failing drops
-      // only the Workers share and notes it — the chart never breaks on it.
-      let requests_error = null
-      const reqByDate = {}
-      const addReq = (rows) => { for (const r of rows) { const d = String(r.dimensions.date).slice(0, 10); reqByDate[d] = (reqByDate[d] || 0) + (r.sum?.requests || 0) } }
-      const pg = await cfGraphQL(env, `
-        query($acct:string,$since:string,$until:string){viewer{accounts(filter:{accountTag:$acct}){
-          pagesFunctionsInvocationsAdaptiveGroups(limit:1000, filter:{datetime_geq:$since, datetime_leq:$until}){
-            dimensions{date} sum{requests}}}}}`, { acct: env.CLOUDFLARE_ACCOUNT_ID, since, until })
-      if (!pg.ok) return err(`Cloudflare Analytics API failed: ${JSON.stringify(pg.json?.errors || pg.json || '').slice(0, 300)}`, 502)
-      addReq(pg.json.data.viewer.accounts?.[0]?.pagesFunctionsInvocationsAdaptiveGroups || [])
-      try {
-        const wk = await cfGraphQL(env, `
-          query($acct:string,$since:string,$until:string){viewer{accounts(filter:{accountTag:$acct}){
-            workersInvocationsAdaptiveGroups(limit:1000, filter:{datetime_geq:$since, datetime_leq:$until}){
-              dimensions{date} sum{requests}}}}}`, { acct: env.CLOUDFLARE_ACCOUNT_ID, since, until })
-        if (wk.ok) addReq(wk.json.data.viewer.accounts?.[0]?.workersInvocationsAdaptiveGroups || [])
-        else requests_error = `Workers requests unavailable: ${JSON.stringify(wk.json?.errors || '').slice(0, 200)}`
-      } catch (e) { requests_error = `Workers requests error: ${String(e?.message || e).slice(0, 160)}` }
-      const days = dayList().map(d => ({ date: d, requests: reqByDate[d] || 0 }))
-
-      // D1 rows read + written, ACCOUNT-WIDE: no databaseId filter, grouped by
-      // date and databaseId, then summed per date. Both the 100k write and the
-      // 5M read ceilings are per account, so every database must add up.
-      let d1 = null, d1_error = null
-      try {
-        const g = await cfGraphQL(env, `
-          query($acct:string,$since:string,$until:string){viewer{accounts(filter:{accountTag:$acct}){
-            d1AnalyticsAdaptiveGroups(limit:10000, filter:{datetime_geq:$since, datetime_leq:$until}){
-              dimensions{date databaseId} sum{rowsRead rowsWritten}}}}}`, { acct: env.CLOUDFLARE_ACCOUNT_ID, since, until })
-        if (!g.ok) { d1_error = `D1 analytics failed: ${JSON.stringify(g.json?.errors || g.json || '').slice(0, 300)}` }
-        else {
-          const wByDate = {}, rByDate = {}
-          for (const row of (g.json.data.viewer.accounts?.[0]?.d1AnalyticsAdaptiveGroups || [])) {
-            const d = String(row.dimensions.date).slice(0, 10)
-            wByDate[d] = (wByDate[d] || 0) + (row.sum?.rowsWritten || 0)
-            rByDate[d] = (rByDate[d] || 0) + (row.sum?.rowsRead || 0)
+      // This app is a Cloudflare PAGES project, so its request volume is in the
+      // pagesFunctionsInvocationsAdaptiveGroups dataset. The request metric is
+      // `sum { requests }` (NOT `count` — that field only exists on some datasets
+      // like DNS/firewall and is rejected here). `date` gives one daily bucket per
+      // day, which is what the 7-day chart wants. workersInvocationsAdaptive is
+      // standalone Workers only and returns nothing here → the empty bars.
+      const query = `
+        query GetPagesRequests($accountTag: string, $since: string, $until: string) {
+          viewer {
+            accounts(filter: { accountTag: $accountTag }) {
+              pagesFunctionsInvocationsAdaptiveGroups(
+                limit: 1000
+                filter: { datetime_geq: $since, datetime_leq: $until }
+              ) {
+                dimensions { date }
+                sum { requests }
+              }
+            }
           }
-          d1 = { days: dayList().map(d => ({ date: d, rows_written: wByDate[d] || 0, rows_read: rByDate[d] || 0 })),
-                 write_limit: 100000, read_limit: 5000000 }
         }
-      } catch (e) { d1_error = `D1 analytics error: ${String(e?.message || e).slice(0, 200)}` }
+      `
+      const gqlRes = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${env.CLOUDFLARE_API_TOKEN}`,
+          'Content-Type':  'application/json',
+          'Accept':        'application/json'
+        },
+        body: JSON.stringify({
+          query,
+          variables: {
+            accountTag: env.CLOUDFLARE_ACCOUNT_ID,
+            since:      since.toISOString(),
+            until:      until.toISOString()
+          }
+        })
+      })
+      const gqlJson = await gqlRes.json().catch(() => null)
+      if (!gqlRes.ok || !gqlJson || gqlJson.errors) {
+        return err(`Cloudflare Analytics API failed: ${JSON.stringify(gqlJson?.errors || gqlJson || await gqlRes.text())}`, 502)
+      }
+      const rows = gqlJson?.data?.viewer?.accounts?.[0]?.pagesFunctionsInvocationsAdaptiveGroups || []
+      const byDate = {}
+      for (const r of rows) {
+        const d = String(r.dimensions.date).slice(0, 10)
+        byDate[d] = (byDate[d] || 0) + (r.sum?.requests || 0)
+      }
+      const days = []
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(today.getTime() - i * 86400000).toISOString().slice(0, 10)
+        days.push({ date: d, requests: byDate[d] || 0 })
+      }
 
-      const payload = { days, daily_limit: 100000, requests_error, d1, d1_error, computed_at: new Date().toISOString() }
-      return json(usageCacheSet('cfUsage', payload))
+      // D1 daily rows written/read for the same 7 days, from the D1 analytics
+      // dataset. Best-effort and isolated: a failure here (missing db id, field
+      // drift, no data yet) degrades to d1:null + d1_error and must never break
+      // the Pages requests chart above. Rows WRITTEN is the binding free-tier
+      // limit (100k/day) -- the one the nightly archiver runs against -- so it is
+      // the D1 chart's headline metric, mirroring the requests chart.
+      let d1 = null, d1_error = null
+      if (!env.D1_ARCHIVE_DATABASE_ID) {
+        d1_error = 'D1_ARCHIVE_DATABASE_ID not configured'
+      } else {
+        try {
+          const d1Query = `
+            query GetD1($accountTag: string, $dbId: string, $since: string, $until: string) {
+              viewer {
+                accounts(filter: { accountTag: $accountTag }) {
+                  d1AnalyticsAdaptiveGroups(
+                    limit: 1000
+                    filter: { databaseId: $dbId, datetime_geq: $since, datetime_leq: $until }
+                  ) {
+                    dimensions { date }
+                    sum { rowsWritten rowsRead }
+                  }
+                }
+              }
+            }
+          `
+          const d1Res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${env.CLOUDFLARE_API_TOKEN}`,
+              'Content-Type':  'application/json',
+              'Accept':        'application/json'
+            },
+            body: JSON.stringify({
+              query: d1Query,
+              variables: {
+                accountTag: env.CLOUDFLARE_ACCOUNT_ID,
+                dbId:       env.D1_ARCHIVE_DATABASE_ID,
+                since:      since.toISOString(),
+                until:      until.toISOString()
+              }
+            })
+          })
+          const d1Json = await d1Res.json().catch(() => null)
+          if (!d1Res.ok || !d1Json || d1Json.errors) {
+            d1_error = `D1 analytics failed: ${JSON.stringify(d1Json?.errors || d1Json || '').slice(0, 300)}`
+          } else {
+            const d1Rows = d1Json?.data?.viewer?.accounts?.[0]?.d1AnalyticsAdaptiveGroups || []
+            const wByDate = {}, rByDate = {}
+            for (const r of d1Rows) {
+              const d = String(r.dimensions.date).slice(0, 10)
+              wByDate[d] = (wByDate[d] || 0) + (r.sum?.rowsWritten || 0)
+              rByDate[d] = (rByDate[d] || 0) + (r.sum?.rowsRead || 0)
+            }
+            const d1days = []
+            for (let i = 6; i >= 0; i--) {
+              const d = new Date(today.getTime() - i * 86400000).toISOString().slice(0, 10)
+              d1days.push({ date: d, rows_written: wByDate[d] || 0, rows_read: rByDate[d] || 0 })
+            }
+            d1 = { days: d1days, write_limit: 100000, read_limit: 5000000 }
+          }
+        } catch (e) {
+          d1_error = `D1 analytics error: ${String(e?.message || e).slice(0, 200)}`
+        }
+      }
+
+      return json({ days, daily_limit: 100000, d1, d1_error })
     }
 
     if (path === '/admin/settings' && method === 'GET') {

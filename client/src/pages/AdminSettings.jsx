@@ -256,36 +256,29 @@ export default function AdminSettings() {
   const [cleanupResult, setCleanupResult] = useState(null)
   const [recordCleanupBusy, setRecordCleanupBusy] = useState(false)
   const [capacity, setCapacity] = useState(null)
-  const [capacityLoading, setCapacityLoading] = useState(false)
-  const [capacityError, setCapacityError]     = useState('')
   const [syncRuns, setSyncRuns] = useState([])
   const [cfUsage, setCfUsage]           = useState(null)
   const [cfUsageLoading, setCfUsageLoading] = useState(false)
   const [cfUsageError, setCfUsageError]     = useState('')
   const isOnlyAdmin = session?.role === 'admin'
 
-  // Both admin-usage endpoints keep a 5-minute server copy; `fresh` (the
-  // Refresh button) skips it. Loaded on demand (page open + Refresh) rather than
-  // polled, so this monitoring feature doesn't itself add to the request volume
-  // it's meant to be tracking.
-  const loadCapacity = async (fresh) => {
+  const loadCapacity = async () => {
     if (!isOnlyAdmin) return
-    setCapacityLoading(true); setCapacityError('')
-    try { setCapacity(await adminGetCapacity(fresh)) }
-    catch (e) { setCapacityError(e.message) }
-    finally { setCapacityLoading(false) }
+    try { setCapacity(await adminGetCapacity()) } catch (e) { /* admin-only endpoint; silent */ }
   }
   const loadSyncRuns = async () => {
     try { setSyncRuns(await adminListSyncRuns()) } catch { /* silent */ }
   }
-  const loadCfUsage = async (fresh) => {
+  // Loaded on demand (page open + manual refresh) rather than polled, so this
+  // monitoring feature doesn't itself add to the Cloudflare request volume
+  // it's meant to be tracking.
+  const loadCfUsage = async () => {
     if (!isOnlyAdmin) return
     setCfUsageLoading(true); setCfUsageError('')
-    try { setCfUsage(await adminGetCloudflareUsage(fresh)) }
+    try { setCfUsage(await adminGetCloudflareUsage()) }
     catch (e) { setCfUsageError(e.message) }
     finally { setCfUsageLoading(false) }
   }
-  const refreshUsage = () => { loadCapacity(true); loadCfUsage(true) }
   useEffect(() => { loadCapacity() }, [isOnlyAdmin])
   useEffect(() => { loadCfUsage() }, [isOnlyAdmin])
   useEffect(() => { if (isBO) loadSyncRuns() }, [isBO])
@@ -340,7 +333,7 @@ export default function AdminSettings() {
       const res = await adminCleanupPhotos()
       setCleanupResult(res)
       toast.success(`Photo cleanup complete — ${res.deleted} deleted.`)
-      loadCapacity(true)
+      loadCapacity()
     } catch (e) { setError(e.message); toast.error(e.message) } finally { setCleanupBusy(false) }
   }
 
@@ -350,7 +343,7 @@ export default function AdminSettings() {
     try {
       const res = await adminCleanupTaskRecords()
       toast.success(`Records cleanup complete — ${res.deleted} removed (retention ${res.days}d).`)
-      loadCapacity(true)
+      loadCapacity()
     } catch (e) { setError(e.message); toast.error(e.message) } finally { setRecordCleanupBusy(false) }
   }
 
@@ -378,13 +371,84 @@ export default function AdminSettings() {
         toast={toast}
       />
 
+      {isOnlyAdmin && capacity && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="card-header" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {/* Covers both databases this app depends on, not Supabase alone,
+                now that D1 (the Department Check archive) has its own meter
+                below the Supabase one. */}
+            <span>Database capacity</span>
+            <span className="note" style={{ fontSize: 12, marginLeft: 'auto' }}>
+              {capacity.computed_at ? new Date(capacity.computed_at).toLocaleString('en-IE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}
+            </span>
+            <button className="btn btn-sm btn-outline" onClick={loadCapacity}>↻ Refresh</button>
+          </div>
+          <div className="card-body">
+            <Meter
+              label="Supabase database"
+              used={capacity.db.used_bytes}
+              limit={capacity.db.limit_bytes}
+            />
+            {/* D1 usage is best-effort (Cloudflare API call, separate from the
+                Supabase RPC above) -- absent rather than shown as zero when
+                CLOUDFLARE_API_TOKEN/D1_ARCHIVE_DATABASE_ID aren't configured
+                or the account's token lacks D1 read access, so a real 0-byte
+                archive is never confused with "couldn't check". */}
+            {capacity.d1 ? (
+              <Meter
+                label={`D1 archive (Department Check) · ${capacity.d1.num_tables.toLocaleString('en-IE')} table${capacity.d1.num_tables === 1 ? '' : 's'}`}
+                used={capacity.d1.used_bytes}
+                limit={capacity.d1.limit_bytes}
+              />
+            ) : (
+              <p className="note" style={{ fontSize: 12, color: '#D14B3D' }}>
+                D1 archive usage unavailable{capacity.d1_error ? ` — ${capacity.d1_error}` : ''}.
+              </p>
+            )}
+            <Meter
+              label={`Supabase storage · ${capacity.storage.object_count.toLocaleString('en-IE')} object${capacity.storage.object_count === 1 ? '' : 's'}`}
+              used={capacity.storage.used_bytes}
+              limit={capacity.storage.limit_bytes}
+            />
+            <p className="note" style={{ fontSize: 12, marginTop: 10, marginBottom: 0 }}>
+              When usage gets high, lower <code>scan_record_retention_days</code> or <code>photo_retention_days</code> below and run the cleanups in the Maintenance card. Limits are editable below if you upgrade plan.
+            </p>
+          </div>
+        </div>
+      )}
+
       {isOnlyAdmin && (
-        <UsageSection
-          capacity={capacity} capacityError={capacityError}
-          cfUsage={cfUsage} cfUsageLoading={cfUsageLoading} cfUsageError={cfUsageError}
-          loading={capacityLoading || cfUsageLoading}
-          onRefresh={refreshUsage}
-        />
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="card-header" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span>Daily usage · last 7 days</span>
+            <button className="btn btn-sm btn-outline" style={{ marginLeft: 'auto' }} onClick={loadCfUsage} disabled={cfUsageLoading}>
+              {cfUsageLoading ? <span className="spinner spinner-dark" /> : '↻ Refresh'}
+            </button>
+          </div>
+          <div className="card-body">
+            {cfUsageError ? (
+              <p className="note" style={{ color: '#D14B3D' }}>{cfUsageError}</p>
+            ) : (
+              // Two compact charts side by side (they stack on a narrow screen).
+              // Both share the same on-demand fetch, so one Refresh updates both.
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 20, alignItems: 'start' }}>
+                <UsageChart
+                  title="Cloudflare requests"
+                  days={cfUsage?.days} valueKey="requests"
+                  limit={cfUsage?.daily_limit || 100000}
+                  color="#2E78D6" gradId="cfFill" loading={cfUsageLoading}
+                />
+                <UsageChart
+                  title="D1 rows written"
+                  days={cfUsage?.d1?.days} valueKey="rows_written"
+                  limit={cfUsage?.d1?.write_limit || 100000}
+                  color="#7C5CBF" gradId="d1Fill" loading={cfUsageLoading}
+                  note={cfUsage?.d1_error}
+                />
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {loading ? (
@@ -866,17 +930,14 @@ function Meter({ label, used, limit }) {
   )
 }
 
-// One 7-day usage line chart. Generic over the value field so it renders the
-// requests, D1-written and D1-read series. Compact (narrow viewBox, two-line
-// date labels) so three sit across a laptop and stack on a phone.
-//   note    = this whole series is unavailable (replaces the chart).
-//   subnote = a small caveat under a chart that still has data (e.g. Workers
-//             requests couldn't be added).
-// The daily-limit line is drawn ONLY when the peak comes near it; when the peak
-// is far below (e.g. ~50k reads against the 5,000,000 limit) the y-axis scales
-// to the data and the limit is written as text, so the line never sits flat on
-// the floor.
-function UsageChart({ title, days, valueKey, limit, color, gradId, loading, note, subnote }) {
+// Daily Cloudflare Workers/Pages Functions request count vs. the free-tier
+// daily cap, with a reference line at the limit so it's obvious at a glance
+// how close a given day came. Same WARN/CRIT thresholds as the Supabase
+// capacity meter above, applied per-bar.
+// One 7-day usage line chart against a daily-limit line. Generic over the value
+// field so it renders both Cloudflare Pages requests and D1 rows written; sized
+// compact (narrow viewBox, two-line date labels) so two sit side by side.
+function UsageChart({ title, days, valueKey, limit, color, gradId, loading, note }) {
   const fmt = (n) => Number(n || 0).toLocaleString('en-IE')
   const heading = (
     <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, color: 'var(--text)' }}>{title}</div>
@@ -885,6 +946,7 @@ function UsageChart({ title, days, valueKey, limit, color, gradId, loading, note
   if (loading && !days) {
     return <div>{heading}<div style={{ textAlign: 'center', padding: 24 }}><span className="spinner spinner-dark" /></div></div>
   }
+  // note = an upstream reason this series is unavailable (e.g. D1 analytics off).
   if (note) {
     return <div>{heading}<p className="note" style={{ color: 'var(--text-muted)' }}>{note}</p></div>
   }
@@ -893,18 +955,12 @@ function UsageChart({ title, days, valueKey, limit, color, gradId, loading, note
   }
 
   const val = (d) => Number(d[valueKey] || 0)
-  const n = days.length
-  const today = val(days[n - 1])
-  const total = days.reduce((s, d) => s + val(d), 0)
-  const worst = days.reduce((m, d) => Math.max(m, val(d)), 0)
-  const worstPct = limit > 0 ? (worst / limit) * 100 : 0
+  const maxVal = Math.max(limit, ...days.map(val), 1)
 
-  // "Near" the limit ⇒ scale to include the limit and draw its line. Otherwise
-  // scale to the data (so the shape is visible) and label the limit as text.
-  const nearLimit = worst >= limit * 0.5
-  const maxVal = nearLimit ? Math.max(limit, worst, 1) : Math.max(worst, 1)
-
+  // Narrow viewBox so each chart barely downscales in its ~half-width column and
+  // the labels stay legible. Extra bottom room holds a two-line date label.
   const VW = 380, VH = 220, PAD_L = 12, PAD_R = 12, TOP = 30, BOT = 158
+  const n = days.length
   const xAt = (i) => n <= 1 ? VW / 2 : PAD_L + (VW - PAD_L - PAD_R) * (i / (n - 1))
   const yAt = (v) => BOT - (v / maxVal) * (BOT - TOP)
   const limitY = yAt(limit)
@@ -913,6 +969,11 @@ function UsageChart({ title, days, valueKey, limit, color, gradId, loading, note
   const wkDay  = (s) => new Date(s + 'T00:00:00').toLocaleDateString('en-IE', { weekday: 'short' })
   const dayMon = (s) => new Date(s + 'T00:00:00').toLocaleDateString('en-IE', { day: '2-digit', month: 'short' })
 
+  const total = days.reduce((s, d) => s + val(d), 0)
+  const worst = days.reduce((m, d) => Math.max(m, val(d)), 0)
+
+  // Smooth (Catmull-Rom → cubic bézier) line through the daily points, plus a
+  // matching area path closed down to the baseline for the gradient fill.
   const pts = days.map((d, i) => [xAt(i), yAt(val(d))])
   const linePath = pts.reduce((acc, p, i) => {
     if (i === 0) return `M${p[0]},${p[1]}`
@@ -929,209 +990,45 @@ function UsageChart({ title, days, valueKey, limit, color, gradId, loading, note
   return (
     <div>
       {heading}
-      <div className="flex-row" style={{ marginBottom: 8, fontSize: 12, flexWrap: 'wrap', gap: 8 }}>
-        <span>Today <strong>{fmt(today)}</strong></span>
-        <span>Peak <strong style={{ color: colourFor(worstPct) }}>{fmt(worst)}</strong> ({worstPct < 1 ? worstPct.toFixed(1) : worstPct.toFixed(0)}%)</span>
-        <span style={{ marginLeft: 'auto', color: 'var(--text-muted)' }}>{fmt(total)} in 7 days</span>
+      <div className="flex-row" style={{ marginBottom: 8, fontSize: 12.5, flexWrap: 'wrap', gap: 8 }}>
+        <span><strong>{fmt(total)}</strong> total</span>
+        <span style={{ marginLeft: 'auto', color: 'var(--text-muted)' }}>
+          Peak: <strong style={{ color: colourFor((worst / limit) * 100) }}>{fmt(worst)}</strong> / {fmt(limit)}/day
+        </span>
       </div>
       <svg viewBox={`0 0 ${VW} ${VH}`} style={{ width: '100%', height: 'auto', display: 'block' }}
-        role="img" aria-label={`Daily ${title} over 7 days against a ${fmt(limit)} per day limit. Today ${fmt(today)}, peak ${fmt(worst)}, ${fmt(total)} total.`}>
+        role="img" aria-label={`Area chart of daily ${title} over the last 7 days against a ${fmt(limit)} per day limit. Total ${fmt(total)}.`}>
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={color} stopOpacity="0.28" />
             <stop offset="100%" stopColor={color} stopOpacity="0.02" />
           </linearGradient>
         </defs>
-        {nearLimit ? (
-          <>
-            <line x1={PAD_L} y1={limitY} x2={VW - PAD_R} y2={limitY} stroke="#D14B3D" strokeWidth="1.5" strokeDasharray="6,4" opacity="0.85" />
-            <text x={VW - PAD_R} y={limitY - 5} textAnchor="end" fontSize="11" fill="#D14B3D">{fmt(limit)}/day limit</text>
-          </>
-        ) : (
-          <text x={VW - PAD_R} y={TOP - 12} textAnchor="end" fontSize="11" fill="var(--text-muted)">limit {fmt(limit)}/day · far above</text>
-        )}
+        <line x1={PAD_L} y1={limitY} x2={VW - PAD_R} y2={limitY} stroke="#D14B3D" strokeWidth="1.5" strokeDasharray="6,4" opacity="0.85" />
+        <text x={VW - PAD_R} y={limitY - 5} textAnchor="end" fontSize="11" fill="#D14B3D">{fmt(limit)}/day limit</text>
         {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
         {linePath && <path d={linePath} fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" />}
         {days.map((d, i) => {
-          const pct = limit > 0 ? (val(d) / limit) * 100 : 0
+          const pct = (val(d) / limit) * 100
           const cx = pts[i][0], cy = pts[i][1]
           const anchor = i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'
           const valY = cy < TOP + 24 ? cy + 15 : cy - 10
           return (
             <g key={d.date}>
               <circle cx={cx} cy={cy} r="4.5" fill={colourFor(pct)} stroke="var(--surface)" strokeWidth="2.5" />
-              <text x={cx} y={valY} textAnchor={anchor} fontSize="11" fontWeight="600" fill="var(--text)">{fmt(val(d))}</text>
-              <text x={cx} y={VH - 20} textAnchor={anchor} fontSize="10.5" fill="var(--text-muted)">{wkDay(d.date)}</text>
-              <text x={cx} y={VH - 6} textAnchor={anchor} fontSize="10.5" fill="var(--text-muted)">{dayMon(d.date)}</text>
+              <text x={cx} y={valY} textAnchor={anchor} fontSize="11" fontWeight="600" fill="var(--text)">
+                {fmt(val(d))}
+              </text>
+              <text x={cx} y={VH - 20} textAnchor={anchor} fontSize="10.5" fill="var(--text-muted)">
+                {wkDay(d.date)}
+              </text>
+              <text x={cx} y={VH - 6} textAnchor={anchor} fontSize="10.5" fill="var(--text-muted)">
+                {dayMon(d.date)}
+              </text>
             </g>
           )
         })}
       </svg>
-      {subnote && <p className="note" style={{ fontSize: 11, marginTop: 4, color: 'var(--text-muted)' }}>{subnote}</p>}
-    </div>
-  )
-}
-
-// "Checked <date, time>" for the Usage card header.
-function fmtChecked(iso) {
-  if (!iso) return '—'
-  try { return new Date(iso).toLocaleString('en-IE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) }
-  catch { return '—' }
-}
-
-// Compact meter for the database cards (shorter than the full Meter above).
-function MiniMeter({ label, used, limit }) {
-  const pct = limit > 0 ? Math.min(100, (used / limit) * 100) : 0
-  const colour = pct >= CRIT_PCT ? '#D14B3D' : pct >= WARN_PCT ? '#E0A03A' : '#3E9F4B'
-  return (
-    <div style={{ marginBottom: 8 }}>
-      <div className="flex-row" style={{ fontSize: 12, marginBottom: 3 }}>
-        <span>{label}</span>
-        <span style={{ marginLeft: 'auto', color: 'var(--text-muted)' }}>
-          {fmtBytes(used)} / {fmtBytes(limit)} · <strong style={{ color: colour }}>{pct.toFixed(pct < 1 && pct > 0 ? 1 : 0)}%</strong>
-        </span>
-      </div>
-      <div style={{ height: 7, borderRadius: 5, background: 'var(--bg-soft)', overflow: 'hidden' }}>
-        <div style={{ height: '100%', width: `${pct}%`, background: colour, transition: 'width 250ms ease' }} />
-      </div>
-    </div>
-  )
-}
-
-// A measurement that couldn't be read — a dash, never a 0.
-function DashRow({ label }) {
-  return (
-    <div className="flex-row" style={{ fontSize: 12, marginBottom: 8 }}>
-      <span>{label}</span><span style={{ marginLeft: 'auto', color: 'var(--text-muted)' }}>—</span>
-    </div>
-  )
-}
-const Chip = ({ children }) => <span className="uc-chip">{children}</span>
-
-// The Supabase project card: db-size meter, storage meter, table breakdown.
-function SupabaseCard({ supabase }) {
-  const s = supabase
-  if (!s) return <div className="usage-card"><div className="uc-title">Supabase</div><p className="uc-err">Not loaded.</p></div>
-  const tables = s.tables || []
-  return (
-    <div className="usage-card">
-      <div className="uc-title">Supabase<span className="uc-sub">live app</span></div>
-      {s.error ? <p className="uc-err">{s.error}</p>
-        : s.db ? <MiniMeter label="Database" used={s.db.used_bytes} limit={s.db.limit_bytes} />
-        : <DashRow label="Database" />}
-      {s.storage_error ? <p className="uc-err">{s.storage_error}</p>
-        : s.storage ? <MiniMeter label={`Storage · ${s.storage.object_count.toLocaleString('en-IE')} object${s.storage.object_count === 1 ? '' : 's'}`} used={s.storage.used_bytes} limit={s.storage.limit_bytes} />
-        : <DashRow label="Storage" />}
-      <div className="uc-chips">
-        <Chip>{tables.length ? `${tables.length} tables` : '— tables'}</Chip>
-        <Chip>{s.rows_about != null ? `~${s.rows_about.toLocaleString('en-IE')} rows` : '— rows'}</Chip>
-      </div>
-      <p className="uc-desc">The live app database — stores, products, task records, users and settings.</p>
-      {tables.length > 0 && (
-        <details className="uc-details">
-          <summary>Tables ({tables.length})</summary>
-          <table className="uc-tbl">
-            <thead><tr><th>Table</th><th className="r">Rows (about)</th><th className="r">Size</th></tr></thead>
-            <tbody>
-              {tables.map(t => (
-                <tr key={t.name}>
-                  <td className="nm">{t.name}</td>
-                  <td className="r">{t.rows.toLocaleString('en-IE')}</td>
-                  <td className="r">{fmtBytes(t.bytes)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </details>
-      )}
-    </div>
-  )
-}
-
-// One D1 database card: size meter, table count, today's read/written, names.
-function D1Card({ db }) {
-  const names = db.table_names || []
-  return (
-    <div className="usage-card">
-      <div className="uc-title">{db.name}<span className="uc-sub">D1</span></div>
-      {db.error ? <p className="uc-err">{db.error}</p>
-        : db.used_bytes != null ? <MiniMeter label="Size" used={db.used_bytes} limit={db.limit_bytes} />
-        : <DashRow label="Size" />}
-      <div className="uc-chips">
-        <Chip>{db.num_tables != null ? `${db.num_tables} table${db.num_tables === 1 ? '' : 's'}` : '— tables'}</Chip>
-        <Chip>read today {db.today_rows_read != null ? db.today_rows_read.toLocaleString('en-IE') : '—'}</Chip>
-        <Chip>written today {db.today_rows_written != null ? db.today_rows_written.toLocaleString('en-IE') : '—'}</Chip>
-      </div>
-      <p className="uc-desc">{db.description}</p>
-      {db.table_names_error
-        ? <p className="uc-err" style={{ fontSize: 11 }}>Tables: {db.table_names_error}</p>
-        : names.length > 0 && (
-          <details className="uc-details">
-            <summary>Tables ({names.length})</summary>
-            <ul className="uc-names">{names.map(nm => <li key={nm}>{nm}</li>)}</ul>
-          </details>
-        )}
-    </div>
-  )
-}
-
-// Admin → Settings · "Usage" — the 7-day charts (requests, D1 written, D1 read)
-// and the per-database cards, all admin-only. One Refresh updates both halves
-// (and skips the 5-minute server cache). Each source's failure shows on its own
-// card/chart only, as a reason, never as a silent 0.
-function UsageSection({ capacity, capacityError, cfUsage, cfUsageLoading, cfUsageError, loading, onRefresh }) {
-  const checked = cfUsage?.computed_at || capacity?.computed_at
-  const d1 = capacity?.d1
-  return (
-    <div className="card" style={{ marginBottom: 16 }}>
-      <div className="card-header" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <span>Usage · free-plan limits</span>
-        <span className="note" style={{ fontSize: 12, marginLeft: 'auto' }}>Checked {fmtChecked(checked)}</span>
-        <button className="btn btn-sm btn-outline" onClick={onRefresh} disabled={loading}>
-          {loading ? <span className="spinner spinner-dark" /> : '↻ Refresh'}
-        </button>
-      </div>
-      <div className="card-body">
-        {cfUsageError ? (
-          <p className="note" style={{ color: '#D14B3D' }}>{cfUsageError}</p>
-        ) : (
-          <div className="usage-charts">
-            <UsageChart title="Requests · Pages + Workers" days={cfUsage?.days} valueKey="requests"
-              limit={cfUsage?.daily_limit || 100000} color="#2E78D6" gradId="cfReq"
-              loading={cfUsageLoading} subnote={cfUsage?.requests_error} />
-            <UsageChart title="D1 rows written" days={cfUsage?.d1?.days} valueKey="rows_written"
-              limit={cfUsage?.d1?.write_limit || 100000} color="#7C5CBF" gradId="d1W"
-              loading={cfUsageLoading} note={cfUsage?.d1_error} />
-            <UsageChart title="D1 rows read" days={cfUsage?.d1?.days} valueKey="rows_read"
-              limit={cfUsage?.d1?.read_limit || 5000000} color="#2E9E8F" gradId="d1R"
-              loading={cfUsageLoading} note={cfUsage?.d1_error} />
-          </div>
-        )}
-
-        <div className="flex-row" style={{ alignItems: 'center', gap: 8, margin: '18px 0 10px', paddingTop: 14, borderTop: '1px solid var(--border-soft)' }}>
-          <strong style={{ fontSize: 14 }}>Databases</strong>
-          {d1 && !d1.error && (
-            <span className="note" style={{ fontSize: 12, marginLeft: 'auto' }}>
-              D1 total {fmtBytes(d1.total_used_bytes)} of {fmtBytes(d1.total_limit_bytes)}
-            </span>
-          )}
-        </div>
-        {capacityError ? (
-          <p className="note" style={{ color: '#D14B3D' }}>{capacityError}</p>
-        ) : !capacity ? (
-          <div style={{ textAlign: 'center', padding: 18 }}><span className="spinner spinner-dark" /></div>
-        ) : (
-          <div className="usage-grid3">
-            <SupabaseCard supabase={capacity.supabase} />
-            {d1?.error ? (
-              <div className="usage-card"><div className="uc-title">D1</div><p className="uc-err">{d1.error}</p></div>
-            ) : (d1?.databases || []).map(db => <D1Card key={db.id} db={db} />)}
-          </div>
-        )}
-        <p className="note" style={{ fontSize: 12, marginTop: 12, marginBottom: 0 }}>
-          When a meter runs high, lower <code>scan_record_retention_days</code> or <code>photo_retention_days</code> above and run the cleanups in Maintenance. The per-day request / D1 limits reset at 00:00 UTC.
-        </p>
-      </div>
     </div>
   )
 }
