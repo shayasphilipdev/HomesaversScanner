@@ -1003,3 +1003,31 @@ analytics both work). The new table-name query uses the same D1: Read scope; if
 it turns out to need D1: Edit on some accounts, the per-card error will say so.
 No token change was needed. HPI (Price Intelligence) Cloudflare/Supabase were
 not touched.
+
+---
+
+## Usage cards outage — root cause + fix (2026-12-04)
+
+The 2026-12-02 Usage-cards deploy (561ac76) took the WHOLE app down for admin
+users on every page ("Something went wrong") and was rolled back (36170a4).
+
+Root cause: that change altered the `/admin/capacity` response shape (old
+`{ db, storage, d1 }` → new `{ supabase:{db,storage}, d1:{databases,…} }`) but
+only updated AdminSettings.jsx. **CapacityAlert.jsx** (the usage warning chip in
+the Nav, rendered on EVERY page for admins) still read the old shape
+`stats.db.limit_bytes` → `stats.db` was now undefined → threw → the app-wide
+ErrorBoundary blanked everything, scanner included. It only hit admins (the chip
+is admin-only), which is why store staff-less testing didn't surface it, and the
+isolation test only rendered AdminSettings, not the Nav.
+
+Fix (this branch, claude/usage-cards-fix): CapacityAlert reads the new shape with
+optional chaining (so a partial reading can never throw), and now also considers
+D1 size. Reproduced the crash and verified the fix by building the real client
+bundle (xlsx stubbed — it's a lazy chunk) and driving /admin/settings with an
+injected admin session; app loads, no error boundary.
+
+Lesson: when an API response shape changes, grep ALL consumers
+(`grep -rn adminGetCapacity client/src`) — not just the page being edited.
+
+Ready to deploy on request: merge claude/usage-cards-fix to main and push.
+usage_stats() is already live in Supabase (inert until this ships).

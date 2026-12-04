@@ -33,14 +33,20 @@ export default function CapacityAlert() {
 
   if (!isOnlyAdmin || !stats) return null
 
-  const dbPct      = stats.db.limit_bytes      ? (stats.db.used_bytes      / stats.db.limit_bytes)      * 100 : 0
-  const storagePct = stats.storage.limit_bytes ? (stats.storage.used_bytes / stats.storage.limit_bytes) * 100 : 0
-  const worst = Math.max(dbPct, storagePct)
+  // /admin/capacity shape: { supabase: { db, storage }, d1: { total_used_bytes,
+  // total_limit_bytes } }. All optional-chained so a partial reading (one source
+  // failed) lights nothing rather than throwing — this chip is in the Nav on
+  // every page, so a throw here would take down the whole app.
+  const sup = stats.supabase || {}
+  const dbPct      = sup.db?.limit_bytes      ? (sup.db.used_bytes      / sup.db.limit_bytes)      * 100 : 0
+  const storagePct = sup.storage?.limit_bytes ? (sup.storage.used_bytes / sup.storage.limit_bytes) * 100 : 0
+  const d1Pct      = stats.d1?.total_limit_bytes ? (stats.d1.total_used_bytes / stats.d1.total_limit_bytes) * 100 : 0
+  const worst = Math.max(dbPct, storagePct, d1Pct)
 
   if (worst < WARN_PCT) return null            // quiet state — no chip at all
 
   const critical = worst >= CRIT_PCT
-  const which = dbPct >= storagePct ? 'DB' : 'Storage'
+  const which = (d1Pct >= dbPct && d1Pct >= storagePct) ? 'D1' : (dbPct >= storagePct ? 'DB' : 'Storage')
 
   return (
     <Link
