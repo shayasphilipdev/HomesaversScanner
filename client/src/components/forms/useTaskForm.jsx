@@ -155,7 +155,29 @@ function StatusPill({ label, value }) {
 // plus the Department (`department` = item_group) and Product Status
 // (`productStatus` = product_type from the prices/ItemMaster table) when the
 // caller passes them — Department Check folds both into this box to save space.
-export function LookupBanner({ info, price, priceRed, wasPrice, department, departmentEmpty, productStatus }) {
+// One short line for the product's live promotion (Promotion Master, via
+// /scan/lookup `promo`). Kept to a single non-wrapping line because on the
+// pricing gun the keyboard takes half the screen. Offer Price is blank for a
+// 'Percentage' offer (the sync stores null for those).
+export function PromoLine({ promo }) {
+  if (!promo || !promo.promo_name) return null
+  const price = promo.offer_price != null && promo.offer_price !== '' ? Number(promo.offer_price) : null
+  return (
+    <div style={{
+      marginTop: 4, background: '#fff4d6', color: '#3b2a00', border: '1px solid #f0c14b', borderRadius: 6,
+      padding: '2px 6px', fontSize: 12, display: 'flex', gap: 6, alignItems: 'baseline',
+      whiteSpace: 'nowrap', overflow: 'hidden',
+    }}>
+      <span style={{ flex: 'none', background: '#f0c14b', fontWeight: 800, fontSize: 10, borderRadius: 3, padding: '0 4px' }}>PROMO</span>
+      <span style={{ fontWeight: 700, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}
+            title={promo.promo_name}>{promo.promo_name}</span>
+      {promo.offer_qty != null && <span style={{ flex: 'none' }}>Qty {Number(promo.offer_qty)}</span>}
+      {price != null && !isNaN(price) && <strong style={{ flex: 'none' }}>€{price.toFixed(2)}</strong>}
+    </div>
+  )
+}
+
+export function LookupBanner({ info, price, priceRed, wasPrice, department, departmentEmpty, productStatus, showPromo }) {
   if (!info) return null
   const supplier = [info.supl_id, info.supplier_code].filter(Boolean).join(' · ')
   const hasPrice    = price    != null && price    !== '' && !isNaN(Number(price))
@@ -203,6 +225,7 @@ export function LookupBanner({ info, price, priceRed, wasPrice, department, depa
           )}
         </div>
       )}
+      {showPromo && <PromoLine promo={info.promo} />}
       {productStatus && (
         <div className="note" style={{ fontSize: 13 }}>Product Status: <strong>{productStatus}</strong></div>
       )}

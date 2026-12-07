@@ -52,7 +52,7 @@ export default function TaskGForm({ onSaved, storeId }) {
               readerId="reader-g"
             />
 
-            <LookupBanner info={t.lookupInfo} />
+            <LookupBanner info={t.lookupInfo} showPromo />
 
             <div className="form-group">
               <label>Promotion Price *</label>

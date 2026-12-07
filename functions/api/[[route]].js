@@ -217,7 +217,7 @@ async function authenticate(request, env) {
 // buying_head · admin.
 // Bumped by hand when a deploy needs to be verifiable from outside; returned
 // by the public GET /ping so `curl .../api/ping` says which build is live.
-const API_REVISION   = '2026-11-30-po-to-order'
+const API_REVISION   = '2026-12-07-promotions'
 
 const STORE_ROLES    = ['sales_assistant', 'supervisor', 'assistant_store_manager', 'store_manager']
 const BO_ROLES       = ['area_manager', 'support_admin', 'buying_manager', 'buying_head', 'admin']
@@ -330,16 +330,32 @@ async function resolveScan(db, rawBarcode) {
   }
 
   if (!alt) return null
-  let price = null
+  let price = null, promo = null
   if (alt.ean_barcode) {
-    const [p] = await db.select('prices', {
-      select: 'ean_barcode,item_group,item_subgrp_id,product_type,sale_rate,was_sale_rate',
-      ean_barcode: `eq.${String(alt.ean_barcode).trim()}`,
-      limit: '1'
-    })
-    price = p || null
+    const code = String(alt.ean_barcode).trim()
+    // The live promotion runs alongside the price query, so it adds no wait.
+    // In date today (Irish time); one per product -- if the file ever has two,
+    // the most recently started wins. A failed promo query never breaks a scan.
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Dublin' })
+    const [prices, promos] = await Promise.all([
+      db.select('prices', {
+        select: 'ean_barcode,item_group,item_subgrp_id,product_type,sale_rate,was_sale_rate',
+        ean_barcode: `eq.${code}`,
+        limit: '1'
+      }),
+      db.select('promotions', {
+        select: 'promo_id,promo_name,offer_qty,offer_price,offer_type',
+        product_id: `eq.${code}`,
+        start_date: `lte.${today}`,
+        end_date: `gte.${today}`,
+        order: 'start_date.desc',
+        limit: '1'
+      }).catch(() => []),
+    ])
+    price = prices[0] || null
+    promo = promos[0] || null
   }
-  return { ...alt, price, recovered_from: recoveredFrom }
+  return { ...alt, price, promo, recovered_from: recoveredFrom }
 }
 
 // Codes a raw scan may really be, for scans that do not resolve as typed.
@@ -1307,6 +1323,58 @@ export async function onRequest(context) {
       const b = await request.json()
       if (!b.before) return err('before timestamp required', 400)
       const deleted = await db.rpc('flush_stale_prices', { p_before: b.before })
+      return json({ deleted: typeof deleted === 'number' ? deleted : 0 })
+    }
+
+    // POST /promotions/sync — one chunk of the daily PromotionMaster file
+    // (scripts/sync-promotions.py). Upsert keyed on (promo_id, product_id);
+    // every row is stamped updated_at so the flush below can find drop-outs.
+    if (path === '/promotions/sync' && method === 'POST') {
+      if (!env.PRODUCT_SYNC_SECRET) return err('PRODUCT_SYNC_SECRET not configured', 500)
+      if ((request.headers.get('X-Sync-Secret') || '') !== env.PRODUCT_SYNC_SECRET) return err('Forbidden', 403)
+      const rows = await request.json()
+      if (!Array.isArray(rows) || !rows.length) return err('Empty payload', 400)
+      const now = new Date().toISOString()
+      const num = v => (v == null || v === '' || isNaN(Number(v))) ? null : Number(v)
+      const day = v => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null)
+      const byKey = new Map()
+      for (const r of rows) {
+        const promo = String(r?.promo_id ?? '').trim(), prod = String(r?.product_id ?? '').trim()
+        if (!promo || !prod) continue
+        byKey.set(`${promo}|${prod}`, {
+          promo_id: promo, product_id: prod,
+          promo_name:  r.promo_name ? String(r.promo_name).trim() : null,
+          offer_qty:   num(r.offer_qty),
+          offer_price: num(r.offer_price),
+          offer_type:  r.offer_type ? String(r.offer_type).trim() : null,
+          start_date:  day(r.start_date),
+          end_date:    day(r.end_date),
+          updated_at:  now,
+        })
+      }
+      const clean = Array.from(byKey.values())
+      if (!clean.length) return json({ written: 0 })
+      const upRes = await fetch(`${env.SUPABASE_URL}/rest/v1/promotions?on_conflict=promo_id,product_id`, {
+        method: 'POST',
+        headers: {
+          'apikey': env.SUPABASE_ANON_KEY, ...sbBearer(env.SUPABASE_ANON_KEY),
+          'Content-Type': 'application/json',
+          'Prefer': 'return=minimal,resolution=merge-duplicates',
+        },
+        body: JSON.stringify(clean),
+      })
+      if (!upRes.ok) return err(`Promotions upsert failed: ${(await upRes.text()).slice(0, 400)}`, 400)
+      return json({ written: clean.length })
+    }
+
+    // POST /promotions/flush-stale {before} — drop promotions the last run did
+    // not touch. The script calls it only after the WHOLE file has landed.
+    if (path === '/promotions/flush-stale' && method === 'POST') {
+      if (!env.PRODUCT_SYNC_SECRET) return err('PRODUCT_SYNC_SECRET not configured', 500)
+      if ((request.headers.get('X-Sync-Secret') || '') !== env.PRODUCT_SYNC_SECRET) return err('Forbidden', 403)
+      const b = await request.json()
+      if (!b.before) return err('before timestamp required', 400)
+      const deleted = await db.rpc('flush_stale_promotions', { p_before: b.before })
       return json({ deleted: typeof deleted === 'number' ? deleted : 0 })
     }
 

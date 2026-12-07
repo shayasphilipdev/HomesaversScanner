@@ -31,6 +31,7 @@ $files = @(
   'run_sync.bat',            # wrapper the Item Master / Prices / B&M tasks call
   'sync-prices.py',
   'sync-alt-barcodes.py',
+  'sync-promotions.py',      # 06:30 daily PromotionMaster -> promotions (uses sync-prices.py's helpers)
   'sync-bm-daily.py',        # run_sync.bat "bm-daily" (SFTP CSV, 07:00-12:00)
   'backup-app.py',           # nightly 03:00 app backup to B: (Homesavers App Backup)
   'sync-bm-daily.ps1',       # run_sync.bat "bm-daily-excel" (old Excel route, manual fallback)

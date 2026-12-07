@@ -95,7 +95,7 @@ export default function TaskDIForm({ taskType, onSaved, storeId }) {
               readerId={`reader-${taskType.toLowerCase()}-code`}
             />
 
-            <LookupBanner info={t.lookupInfo} />
+            <LookupBanner info={t.lookupInfo} showPromo={taskType === 'I'} />
 
             {/* Task D used to also show a read-only "Product Name (as on the
                 product)" box here, mirroring the system's on-file name. That
