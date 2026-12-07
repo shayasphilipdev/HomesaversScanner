@@ -770,9 +770,9 @@ export default function DeptScan() {
         )}
       </div>
 
-      {/* PO to Order only: the live promotion's name (Promotion Master), one
-          thin line under the result, only when the product has one. */}
-      {mode === 'O' && latest?.info?.promo?.promo_name && (
+      {/* Dept Check and PO to Order: the live promotion's name only (Promotion
+          Master), one thin line under the result, only when it has one. */}
+      {latest?.info?.promo?.promo_name && (
         <div style={{
           flexShrink: 0, padding: '2px 10px', fontSize: 12.5, background: '#fff4d6', color: '#3b2a00',
           borderBottom: '1px solid #f0c14b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
