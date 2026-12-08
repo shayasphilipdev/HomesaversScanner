@@ -1031,3 +1031,34 @@ Lesson: when an API response shape changes, grep ALL consumers
 
 Ready to deploy on request: merge claude/usage-cards-fix to main and push.
 usage_stats() is already live in Supabase (inert until this ships).
+
+---
+
+## 2026-12-08 — Usability skills installed + Stock Count Request prototype
+
+### Project skills added to `.claude/skills/` (plain folder copies, committed)
+Method: git clone public repo → copy skill folder → record in `SOURCES.md` → commit/push.
+No plugins/marketplace used (not available to this account). Details in
+`.claude/skills/SOURCES.md`.
+
+- **impeccable** (Apache 2.0, pbakaus/impeccable) — design/critique/polish. Hook NOT enabled.
+- **ux-heuristics**, **improve-retention**, **hooked-ux** (MIT, wondelai/skills @ 436074a) — Markdown only.
+- **ui-ux-pro-max** (MIT, nextlevelbuilder/ui-ux-pro-max-skill @ e052565) — only this one skill
+  taken from the repo; Python stdlib search helpers over local CSV data, no network.
+Commits: 5062d90 (first four), a343fe0 (ui-ux-pro-max). A fresh session loads them in the skill list.
+
+### Stock Count Request — PROTOTYPE ONLY (not built in the app yet)
+Live artifact: https://claude.ai/artifact/CkMxrFFbpV8S37jJswrBvd
+Source: scratchpad `stock-count-proto.html` (not committed — it's a mockup for sign-off).
+Designed with the installed skills. Device constraint honoured: pricer-gun screen where the
+on-screen keyboard covers the bottom half.
+
+Flow: Buying office sends a request (single product or short list, store scope, floor+warehouse
+flags) → it appears as a link at the top of the EXISTING Stock Count HO task → store taps it →
+counts **Shop floor + Warehouse** with a live **Total** → Buying pulls totals on Reports (CSV).
+Key layout decision: two counts shown SIDE BY SIDE so both stay above the keyboard; ± steppers
+are primary so the keyboard is rarely opened; Save sits under the counts and reappears on Done.
+
+NOT YET BUILT. On "go": new `stock_count_requests` table (+ per-store lines), request link in the
+Stock Count task, count screen writes floor/warehouse, Buying report + CSV. Reuses task type H
+(`TaskHForm`) patterns — that form currently counts shop floor only.
