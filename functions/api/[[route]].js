@@ -288,6 +288,25 @@ function upcaCheckDigit(eleven) {
   return String((10 - ((odd * 3 + even) % 10)) % 10)
 }
 
+// D1 daily read cap (2026-12-08). The Cloudflare account allows 5,000,000 D1
+// rows read per day (UTC) and then BLOCKS every D1 read until midnight -- it hit
+// that on 2026-12-07. Every D1 read this app makes goes through d1All(): it
+// refuses once today's counted total (Supabase d1_usage_daily) passes the cap,
+// and adds each query's meta.rows_read after it runs. The cap leaves room for
+// one large query plus the archiver Worker and anything else on the account.
+const D1_DAILY_READ_CAP = 3_000_000
+class D1BudgetError extends Error {}
+async function d1All(db, stmt) {
+  let used = 0
+  try { used = Number(await db.rpc('d1_usage_today', {})) || 0 } catch { /* counter down: allow */ }
+  if (used >= D1_DAILY_READ_CAP) {
+    throw new D1BudgetError('Older records are paused until 00:00 UTC (daily archive read limit reached).')
+  }
+  const res = await stmt.all()
+  try { await db.rpc('d1_usage_add', { p_rows: Number(res?.meta?.rows_read) || 0 }) } catch { /* ignore */ }
+  return res
+}
+
 // Resolve a scanned code to its alt_barcodes row + nested price, exactly as the
 // GET /scan/lookup endpoint does. Extracted so /scan/lookup AND the merged
 // POST /task-records enrichment share ONE implementation -- a store scan's
@@ -1595,7 +1614,7 @@ export async function onRequest(context) {
                          FROM task_record_archive
                         WHERE ${where.join(' AND ')}
                         GROUP BY store_id, department`
-          const res = await env.ARCHIVE.prepare(sql).bind(...args).all()
+          const res = await d1All(db, env.ARCHIVE.prepare(sql).bind(...args))
           d1Breakdown = (res?.results || []).map(r => ({
             store_id: r.store_id, department: r.department, records: Number(r.records) || 0
           }))
@@ -1750,7 +1769,7 @@ export async function onRequest(context) {
                            AND (marked_for_deletion IS NULL OR marked_for_deletion = 0)
                          ORDER BY created_at_ms ASC
                          LIMIT 20000`
-          const aRes = await env.ARCHIVE.prepare(aSql).bind(floorMs).all()
+          const aRes = await d1All(db, env.ARCHIVE.prepare(aSql).bind(floorMs))
           const aRows = aRes?.results || []
 
           if (aRows.length) {
@@ -6015,7 +6034,13 @@ export async function onRequest(context) {
                     ORDER BY created_at_ms ASC, id ASC
                     LIMIT ?`
 
-      const res  = await env.ARCHIVE.prepare(sql).bind(...args).all()
+      let res
+      try {
+        res = await d1All(db, env.ARCHIVE.prepare(sql).bind(...args))
+      } catch (e) {
+        if (e instanceof D1BudgetError) return err(e.message, 429)
+        throw e
+      }
       const rows = res?.results || []
 
       // Same flat shape the live export emits, so the client can concatenate the
