@@ -5,7 +5,6 @@ import {
   adminListStores, adminListAreas
 } from '../lib/api.js'
 import { useToast } from '../components/Toast.jsx'
-import AdminNav from '../components/AdminNav.jsx'
 
 // Back-office only — Users admin (Phase 9B).
 // Manages real human accounts that own a role + (optionally) a store +
@@ -59,7 +58,7 @@ export default function AdminUsers() {
         </div>
       </div>
 
-      <AdminNav />
+
 
       <div className="flex-row" style={{ marginBottom: 16, gap: 8 }}>
         <button className="btn btn-primary btn-sm" onClick={() => setShowAdd(v => !v)}>

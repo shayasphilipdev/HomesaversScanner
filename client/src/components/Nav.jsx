@@ -122,7 +122,7 @@ export default function Nav() {
       <NavLink to="/reports"    className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>Reports</NavLink>
 
       {canAccessAdmin(session) && (
-        <NavLink to="/admin/stores" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>Admin</NavLink>
+        <NavLink to="/admin/products" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>Admin</NavLink>
       )}
 
       {/* Messages — clickable dropdown, visible on every page incl. mobile */}

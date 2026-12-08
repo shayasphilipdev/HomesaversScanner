@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { useStore } from '../App.jsx'
 import { adminListAreas, adminCreateArea, adminUpdateArea } from '../lib/api.js'
 import { useToast } from '../components/Toast.jsx'
-import AdminNav from '../components/AdminNav.jsx'
 
 // Back-office only — Areas admin.
 // Areas group stores for area-manager visibility scopes and for
@@ -40,7 +39,7 @@ export default function AdminAreas() {
         </div>
       </div>
 
-      <AdminNav />
+
 
       <div className="flex-row" style={{ marginBottom: 16, gap: 8 }}>
         <button className="btn btn-primary btn-sm" onClick={() => setShowAdd(v => !v)}>

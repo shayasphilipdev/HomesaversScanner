@@ -1105,3 +1105,39 @@ API_REVISION bumped to 2026-12-08-stock-count (check GET /api/ping after deploy)
 
 Verified: client builds clean (xlsx stubbed locally — cdn.sheetjs.com is proxy-blocked
 here; Cloudflare's build reaches it); Worker passes node --check.
+
+---
+
+## 2026-12-08 — Admin reorganised: Settings now holds the management sections
+
+Modelled on the Price Intelligence Settings layout (read from shayasphilipdev/
+PriceIntelligence app/src/nav.ts + components/Layout.tsx SettingsTabs): one
+Settings entry that opens a GROUP row + SUBTAB row.
+
+### Top-level admin tabs (AdminNav) now only:
+Products · Task templates · Stock counts · Settings.
+
+### Settings (ADMIN ONLY) — grouped sub-sections:
+- System → App settings (the old AdminSettings content)
+- Stores & people → Stores · Areas · Employees · User accounts
+- Catalogue → Suppliers · Reason / Size lookups · Space Plan
+
+### ⚠ Access change (intended, per owner): Stores/Areas/Employees/User accounts/
+Lookups/Suppliers/Space Plan moved UNDER Settings, which is admin-only. So
+buying_manager & buying_head NO LONGER see those pages — only `admin` does.
+They keep Products (top tab) + Task templates + Stock counts. Area/Store
+managers keep Task templates + Stock counts only. Settings = admin only, unchanged.
+
+### Implementation
+- client/src/components/SettingsTabs.jsx (NEW) — SETTINGS_GROUPS + two-row nav.
+- client/src/components/SettingsLayout.jsx (NEW) — AdminNav + SettingsTabs + <Outlet/>.
+- App.jsx — nested routes under /admin/settings (index=AdminSettings, then stores/
+  areas/employees/users/lookups/suppliers/space-plan). Old /admin/<x> URLs now
+  redirect to /admin/settings/<x>. /admin → /admin/products.
+- AdminNav.jsx — reduced to the 4 top tabs.
+- The 8 moved pages no longer render their own <AdminNav/> (the shell provides it).
+- Nav/Sidebar/BottomNav admin link → /admin/products.
+- App.css — .settings-tabs/.settings-groups/.settings-group/.settings-subtabs/
+  .settings-subtab (both themes; strong active state).
+Verified: client builds clean (xlsx stubbed; cdn.sheetjs.com proxy-blocked here).
+Reference repo cloned at /home/user/priceintelligence (not modified).

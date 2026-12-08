@@ -3,7 +3,6 @@ import { useStore } from '../App.jsx'
 import {
   adminListLookups, adminCreateLookup, adminUpdateLookup, adminDeleteLookup, getTaskTypes
 } from '../lib/api.js'
-import AdminNav from '../components/AdminNav.jsx'
 
 const KINDS = [
   { kind: 'reason_code',   label: 'Reason Codes',    hint: 'Used by Task C (Wrong Prices) and any other task type you tick.' },
@@ -43,7 +42,7 @@ export default function AdminLookups() {
         </div>
       </div>
 
-      <AdminNav />
+
 
       {error && <div className="login-error">{error}</div>}
 

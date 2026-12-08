@@ -4,7 +4,6 @@ import {
   getStores, adminListSpaceEquipment, adminUpdateSpaceEquipment,
   adminGetSpacePlanned, adminSetSpacePlanned
 } from '../lib/api.js'
-import AdminNav from '../components/AdminNav.jsx'
 import MultiSelectDropdown from '../components/forms/MultiSelectDropdown.jsx'
 import { useToast } from '../components/Toast.jsx'
 
@@ -101,7 +100,7 @@ export default function AdminSpacePlan() {
         </div>
       </div>
 
-      <AdminNav />
+
 
       {error && <div className="login-error mb-12">{error}</div>}
 

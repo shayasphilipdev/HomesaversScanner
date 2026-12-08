@@ -16,6 +16,7 @@ import ProductQuery from './pages/ProductQuery.jsx'
 import ManagerDashboard from './pages/ManagerDashboard.jsx'
 import AdminTaskTemplates from './pages/AdminTaskTemplates.jsx'
 import AdminStockCount from './pages/AdminStockCount.jsx'
+import SettingsLayout from './components/SettingsLayout.jsx'
 import AdminStores from './pages/AdminStores.jsx'
 import AdminAreas from './pages/AdminAreas.jsx'
 import AdminUsers from './pages/AdminUsers.jsx'
@@ -157,18 +158,34 @@ function Shell() {
             <Route path="/product-query" element={<ProductQuery />} />
             <Route path="/dept-scan"     element={<DeptScan />} />
             <Route path="/manager"       element={<ManagerDashboard />} />
+            {/* Top-level admin tabs */}
+            <Route path="/admin"            element={<Navigate to="/admin/products" replace />} />
+            <Route path="/admin/products"   element={<AdminGuard><AdminProducts /></AdminGuard>} />
             <Route path="/admin/task-templates" element={<AdminGuard mode="templates"><AdminTaskTemplates /></AdminGuard>} />
             <Route path="/admin/stock-count"    element={<AdminGuard mode="templates"><AdminStockCount /></AdminGuard>} />
-            <Route path="/admin"            element={<Navigate to="/admin/stores" replace />} />
-            <Route path="/admin/stores"     element={<AdminGuard><AdminStores /></AdminGuard>} />
-            <Route path="/admin/areas"      element={<AdminGuard><AdminAreas /></AdminGuard>} />
-            <Route path="/admin/users"      element={<AdminGuard><AdminUsers /></AdminGuard>} />
-            <Route path="/admin/employees"  element={<AdminGuard><AdminEmployees /></AdminGuard>} />
-            <Route path="/admin/lookups"    element={<AdminGuard><AdminLookups /></AdminGuard>} />
-            <Route path="/admin/products"   element={<AdminGuard><AdminProducts /></AdminGuard>} />
-            <Route path="/admin/suppliers"  element={<AdminGuard><AdminSuppliers /></AdminGuard>} />
-            <Route path="/admin/space-plan" element={<AdminGuard><AdminSpacePlan /></AdminGuard>} />
-            <Route path="/admin/settings"   element={<AdminGuard mode="settings"><AdminSettings /></AdminGuard>} />
+
+            {/* Settings (Admin only) — grouped sub-sections under one shell.
+                Stores, Areas, Employees, User accounts, Reason/Size lookups,
+                Suppliers and Space Plan all moved in here. */}
+            <Route path="/admin/settings" element={<AdminGuard mode="settings"><SettingsLayout /></AdminGuard>}>
+              <Route index               element={<AdminSettings />} />
+              <Route path="stores"       element={<AdminStores />} />
+              <Route path="areas"        element={<AdminAreas />} />
+              <Route path="employees"    element={<AdminEmployees />} />
+              <Route path="users"        element={<AdminUsers />} />
+              <Route path="lookups"      element={<AdminLookups />} />
+              <Route path="suppliers"    element={<AdminSuppliers />} />
+              <Route path="space-plan"   element={<AdminSpacePlan />} />
+            </Route>
+
+            {/* Keep old URLs working after the move into Settings. */}
+            <Route path="/admin/stores"     element={<Navigate to="/admin/settings/stores" replace />} />
+            <Route path="/admin/areas"      element={<Navigate to="/admin/settings/areas" replace />} />
+            <Route path="/admin/users"      element={<Navigate to="/admin/settings/users" replace />} />
+            <Route path="/admin/employees"  element={<Navigate to="/admin/settings/employees" replace />} />
+            <Route path="/admin/lookups"    element={<Navigate to="/admin/settings/lookups" replace />} />
+            <Route path="/admin/suppliers"  element={<Navigate to="/admin/settings/suppliers" replace />} />
+            <Route path="/admin/space-plan" element={<Navigate to="/admin/settings/space-plan" replace />} />
             {/* Master Reports moved into the Reports page; keep the old URL working. */}
             <Route path="/admin/reports"    element={<Navigate to="/reports" replace />} />
           <Route path="*"                 element={<Navigate to={home} replace />} />

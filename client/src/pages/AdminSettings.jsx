@@ -5,7 +5,6 @@ import {
   adminCleanupPhotos, adminCleanupTaskRecords, adminGetCapacity, adminListSyncRuns,
   adminUploadExcel, adminGetCloudflareUsage, localUploadServerUp
 } from '../lib/api.js'
-import AdminNav from '../components/AdminNav.jsx'
 import { useToast } from '../components/Toast.jsx'
 
 // Format bytes in a human-readable way: 1.4 MB, 312 KB, etc.
@@ -367,7 +366,7 @@ export default function AdminSettings() {
         </div>
       </div>
 
-      <AdminNav />
+
 
       {error && <div className="login-error mt-12">{error}</div>}
 

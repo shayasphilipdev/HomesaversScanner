@@ -634,6 +634,43 @@ body {
   .form-grid--settings { grid-template-columns: 1fr; }
 }
 
+/* Settings sub-navigation (grouped), modelled on the Price Intelligence
+   Settings layout: a row of group buttons, then the subtabs of the current
+   group. Active state is strongly indicated (ui-ux-pro-max: Navigation /
+   Active State). Both themes inherit via the design tokens. */
+.settings-tabs { display: flex; flex-direction: column; gap: 10px; margin-bottom: 18px; }
+.settings-groups {
+  display: inline-flex; flex-wrap: wrap; gap: 4px;
+  background: var(--bg-soft); border: 1px solid var(--border-soft);
+  border-radius: 10px; padding: 4px; align-self: flex-start;
+}
+.settings-group {
+  appearance: none; border: none; background: transparent; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 700; color: var(--text-muted);
+  padding: 8px 14px; border-radius: 7px; text-decoration: none; line-height: 1.2;
+  transition: background .15s ease, color .15s ease;
+}
+.settings-group:hover { color: var(--text); }
+.settings-group.is-active {
+  background: var(--card, #fff); color: var(--text);
+  box-shadow: 0 1px 3px rgba(17, 27, 51, .14);
+}
+.settings-subtabs {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  border-bottom: 1px solid var(--border); padding-bottom: 12px;
+}
+.settings-subtab {
+  display: inline-flex; align-items: center; min-height: 36px;
+  padding: 7px 13px; border-radius: 8px; text-decoration: none;
+  font-size: 13px; font-weight: 600; line-height: 1.2;
+  color: var(--text-muted); border: 1px solid var(--border);
+  background: transparent; transition: background .15s ease, color .15s ease, border-color .15s ease;
+}
+.settings-subtab:hover { color: var(--text); border-color: var(--border-strong); }
+.settings-subtab.is-active {
+  background: var(--primary); border-color: var(--primary); color: #fff;
+}
+
 /* Admin Settings — one compact card per section, arranged in responsive grids.
    Wide grid holds the two big sync cards; the plain grid packs the small ones. */
 .settings-card-grid { display: grid; gap: 16px; margin-bottom: 16px; }

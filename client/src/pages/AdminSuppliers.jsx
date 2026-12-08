@@ -4,7 +4,6 @@ import {
   adminListSuppliers, adminCreateSupplier, adminUpdateSupplier,
   adminDeleteSupplier
 } from '../lib/api.js'
-import AdminNav from '../components/AdminNav.jsx'
 
 const EMPTY_FORM = { supplier_code: '', supplier_name: '', is_active: true }
 
@@ -93,7 +92,7 @@ export default function AdminSuppliers() {
         </div>
       </div>
 
-      <AdminNav />
+
 
       {error && <div className="login-error mb-12">{error}</div>}
 

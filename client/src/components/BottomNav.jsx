@@ -95,7 +95,7 @@ export default function BottomNav() {
   if (canDoStoreTasks(session)) items.push({ to: '/store-tasks', icon: 'tasks', label: 'Tasks' })
   items.push({ to: '/reports', icon: 'reports', label: 'Reports' })
   if (session.mode === 'backoffice') items.push({ to: '/pricing', icon: null, glyph: '€', label: 'Pricing' })
-  if (canAccessAdmin(session)) items.push({ to: '/admin/stores', icon: 'admin', label: 'Admin' })
+  if (canAccessAdmin(session)) items.push({ to: '/admin/products', icon: 'admin', label: 'Admin' })
 
   return (
     <nav className="bottom-nav" aria-label="Primary">

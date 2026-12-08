@@ -6,7 +6,6 @@ import {
 } from '../lib/api.js'
 import { ROLES, ROLE_KEYS, roleLabel } from '../lib/roles.js'
 import { useToast } from '../components/Toast.jsx'
-import AdminNav from '../components/AdminNav.jsx'
 import ScopePicker from '../components/forms/ScopePicker.jsx'
 
 // Phase 9J — Employees admin.
@@ -52,7 +51,7 @@ export default function AdminEmployees() {
         </div>
       </div>
 
-      <AdminNav />
+
 
       <div className="flex-row" style={{ marginBottom: 16, gap: 8, flexWrap: 'wrap' }}>
         <button className="btn btn-primary btn-sm" onClick={() => setEditing({})}>+ Add employee</button>

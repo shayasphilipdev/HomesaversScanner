@@ -27,7 +27,7 @@ export default function Sidebar() {
   if (session.mode === 'backoffice') items.push({ to: '/pricing', icon: '€', label: 'Pricing' })
   if (canSeeAnyAdminLink(session)) {
     items.push({
-      to: canAccessAdmin(session) ? '/admin/stores' : '/admin/task-templates',
+      to: canAccessAdmin(session) ? '/admin/products' : '/admin/task-templates',
       icon: '⚙', label: 'Admin', match: '/admin'
     })
   }
