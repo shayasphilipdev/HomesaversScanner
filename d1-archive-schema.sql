@@ -200,3 +200,7 @@ CREATE TABLE IF NOT EXISTS archive_runs (
   marked        INTEGER NOT NULL DEFAULT 0,   -- rows stamped archived_at in Postgres
   purged        INTEGER NOT NULL DEFAULT 0    -- rows deleted from D1 (Phase 4)
 );
+
+-- 2026-12-08: non-Department-Check rows only (~300). Archive reports filtered
+-- to non-J types add the literal task_type <> 'J' so this index is used.
+CREATE INDEX IF NOT EXISTS idx_archive_nonj_created ON task_record_archive (created_at_ms) WHERE task_type <> 'J';
