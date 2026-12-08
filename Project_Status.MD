@@ -4177,6 +4177,27 @@ scanning) and the DB size alarm crossing 60%+.
    waiting one), ~1–2 s per item, no extra system load; cursor must return to
    the scan box after Save. Waiting on the business's decision.
 
+## Done 2026-12-07 — Promotions on the scan screens
+
+- **Source:** `B:\Supply Chain & Buying - Shared\Data\VRSDAILYDATADUMP\Promotions\<year>\PromotionMaster_YYYY_MM_DD VRS.xlsx`,
+  written daily at 06:00. **First tab only.** Only rows where Offer Start Date ≤ today ≤ Offer End Date.
+  Product ID = `alt_barcodes.ean_barcode` (2,289 of 2,302 matched on the first load).
+  The names hold a real € (any "�" seen in a console is only display).
+- **Table:** `promotions`, key `(promo_id, product_id)`; `flush_stale_promotions()`
+  (`supabase-migration-promotions.sql`).
+- **Sync:** `scripts/sync-promotions.py`, task "Homesavers Promotions Sync" daily 06:30 (log
+  `C:\Homesavers\logs\sync-promotions.log`). Refuses a file whose row count differs from its
+  ExecutionInfo "Rows Returned (All)". Upserts everything, then flushes drop-outs **only after every
+  chunk has landed** — a failed run keeps yesterday's promotions. First load: 2,331 rows.
+- **API:** `/promotions/sync`, `/promotions/flush-stale` (sync secret). `/scan/lookup` (resolveScan)
+  returns `promo`, queried alongside the price; in date today (Dublin), one per product — the
+  business says there is only one; if the file ever has two, the latest start wins.
+- **Screens** (one line, kept short for the keyboard):
+  - Price Check, Promotion Error, Miscellaneous, Stock Count: `PROMO | Offer Name | Qty | €Price`
+    (price blank for "Percentage"). `PromoLine` in `useTaskForm.jsx`, `showPromo` on `LookupBanner`.
+  - Department Check and PO to Order: "Offer: name" only, under the result strip.
+- Not yet checked on a handheld. Test item: 1000041994800 (DOLL IN SEAT).
+
 ---
 
 ## 12. Known issues / watch-outs
