@@ -9,6 +9,7 @@ import TaskEForm  from './forms/TaskEForm.jsx'
 import TaskFForm  from './forms/TaskFForm.jsx'
 import TaskGForm  from './forms/TaskGForm.jsx'
 import TaskHForm  from './forms/TaskHForm.jsx'
+import StockCountRequests from './forms/StockCountRequests.jsx'
 import TaskJForm  from './forms/TaskJForm.jsx'
 import TaskKForm  from './forms/TaskKForm.jsx'
 import TaskMForm  from './forms/TaskMForm.jsx'
@@ -176,7 +177,7 @@ export default function TaskForm({ taskType, storeId, onSaved }) {
     case 'E': return <>{reminder}<TaskEForm storeId={storeId} onSaved={onSaved} /></>
     case 'F': return <>{reminder}<TaskFForm storeId={storeId} onSaved={onSaved} /></>
     case 'G': return <>{reminder}<TaskGForm storeId={storeId} onSaved={onSaved} /></>
-    case 'H': return <>{reminder}<TaskHForm storeId={storeId} onSaved={onSaved} /></>
+    case 'H': return <>{reminder}<StockCountRequests storeId={storeId} /><TaskHForm storeId={storeId} onSaved={onSaved} /></>
     case 'K': return <>{reminder}<TaskKForm storeId={storeId} onSaved={onSaved} /></>
     case 'M': return <>{reminder}<TaskMForm storeId={storeId} onSaved={onSaved} /></>
     case 'N': return <>{reminder}<TaskNForm storeId={storeId} onSaved={onSaved} /></>

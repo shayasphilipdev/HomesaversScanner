@@ -217,7 +217,7 @@ async function authenticate(request, env) {
 // buying_head · admin.
 // Bumped by hand when a deploy needs to be verifiable from outside; returned
 // by the public GET /ping so `curl .../api/ping` says which build is live.
-const API_REVISION   = '2026-12-07-promotions'
+const API_REVISION   = '2026-12-08-stock-count'
 
 const STORE_ROLES    = ['sales_assistant', 'supervisor', 'assistant_store_manager', 'store_manager']
 const BO_ROLES       = ['area_manager', 'support_admin', 'buying_manager', 'buying_head', 'admin']
@@ -2171,6 +2171,190 @@ export async function onRequest(context) {
       }
       if (scope !== null && scope.length === 1) return { storeId: scope[0] }
       return { storeId: null }  // back office / multi-store user hasn't picked one yet
+    }
+
+    // ── Stock Count Requests ─────────────────────────────────────────────
+    // Buying office asks stores to count a product (or short list) across
+    // shop floor + warehouse; the request appears at the top of the Stock
+    // Count HO task (type H). Store counts per product; Buying pulls totals.
+    // Requests stored in stock_count_requests (product list is a jsonb
+    // snapshot); per-store counts in stock_count_lines.
+    const scReqClamp = (v) => {
+      if (v === '' || v === null || v === undefined) return null
+      const n = Math.round(Number(v))
+      return Number.isFinite(n) && n >= 0 ? n : null
+    }
+    // Does a request target this store? all / by area / specific stores.
+    const scTargets = (r, store) =>
+      r.applies_to === 'all'
+      || (Array.isArray(r.store_ids) && r.store_ids.includes(store.id))
+      || (store.area_id && Array.isArray(r.area_ids) && r.area_ids.includes(store.area_id))
+
+    // Store side: active requests that target the given store, each with the
+    // store's own count lines so far (for progress + prefilling).
+    if (path === '/stock-count/active' && method === 'GET') {
+      const sid = url.searchParams.get('storeId')
+      if (!sid) return err('storeId required', 400)
+      const scope = await scopedStoreIds(db, session)
+      if (Array.isArray(scope) && !scope.includes(sid)) return err('Store not in your scope', 403)
+      const [store] = await db.select('stores', { select: 'id,area_id', id: `eq.${sid}`, limit: '1' })
+      if (!store) return err('Unknown store', 404)
+      const reqs = await db.select('stock_count_requests', { select: '*', status: 'eq.active', order: 'created_at.desc' })
+      const targeted = reqs.filter(r => scTargets(r, store))
+      let lines = []
+      if (targeted.length) {
+        lines = await db.select('stock_count_lines', {
+          select: '*', store_id: `eq.${sid}`,
+          request_id: `in.(${targeted.map(r => r.id).join(',')})`
+        })
+      }
+      const byReq = {}
+      for (const l of lines) (byReq[l.request_id] ||= []).push(l)
+      return json(targeted.map(r => ({ ...r, lines: byReq[r.id] || [] })))
+    }
+
+    // Store side: save (upsert) one product's count for this store.
+    if (path === '/stock-count/lines' && method === 'POST') {
+      const body = await request.json()
+      const sid = body.store_id
+      if (!sid || !body.request_id || (body.product_code === undefined || body.product_code === null || body.product_code === ''))
+        return err('request_id, store_id and product_code are required', 400)
+      const scope = await scopedStoreIds(db, session)
+      if (Array.isArray(scope) && !scope.includes(sid)) return err('Store not in your scope', 403)
+      const [req] = await db.select('stock_count_requests', { select: '*', id: `eq.${body.request_id}`, limit: '1' })
+      if (!req || req.status !== 'active') return err('Request is not active', 400)
+      const prod = (Array.isArray(req.products) ? req.products : []).find(p => String(p.code) === String(body.product_code))
+      if (!prod) return err('Product is not part of this request', 400)
+      const row = {
+        request_id: body.request_id, store_id: sid, product_code: String(body.product_code),
+        product_name: prod.name || body.product_name || null,
+        floor_qty:     req.count_floor     ? scReqClamp(body.floor_qty)     : null,
+        warehouse_qty: req.count_warehouse ? scReqClamp(body.warehouse_qty) : null,
+        counted_by_name: session.display_name || session.username || 'unknown',
+        counted_by_user_id: session.user_id || null,
+        counted_at: new Date().toISOString()
+      }
+      const saved = await db.upsert('stock_count_lines', [row], 'request_id,store_id,product_code')
+      return json(saved[0] ?? saved)
+    }
+
+    // Buying side: list requests with progress.
+    if (path === '/stock-count/requests' && method === 'GET') {
+      if (!canCreateTasks(session)) return err('Forbidden', 403)
+      const includeClosed = url.searchParams.get('all') === '1'
+      const params = { select: '*', order: 'created_at.desc' }
+      if (!includeClosed) params.status = 'eq.active'
+      const reqs = await db.select('stock_count_requests', params)
+      const progress = {}
+      if (reqs.length) {
+        const lines = await db.select('stock_count_lines', {
+          select: 'request_id,store_id,counted_at',
+          request_id: `in.(${reqs.map(r => r.id).join(',')})`
+        })
+        for (const l of lines) {
+          const p = (progress[l.request_id] ||= { stores: new Set(), lines: 0 })
+          p.lines++; p.stores.add(l.store_id)
+        }
+      }
+      const stores = await db.select('stores', { select: 'id,area_id,is_active' })
+      const active = stores.filter(s => s.is_active)
+      const targetCount = (r) => {
+        if (r.applies_to === 'all') return active.length
+        const set = new Set()
+        for (const s of active) {
+          if ((r.store_ids || []).includes(s.id)) set.add(s.id)
+          else if (s.area_id && (r.area_ids || []).includes(s.area_id)) set.add(s.id)
+        }
+        return set.size
+      }
+      return json(reqs.map(r => ({
+        ...r,
+        stores_counted:  progress[r.id] ? progress[r.id].stores.size : 0,
+        lines_counted:   progress[r.id] ? progress[r.id].lines : 0,
+        stores_targeted: targetCount(r)
+      })))
+    }
+
+    // Buying side: create a request.
+    if (path === '/stock-count/requests' && method === 'POST') {
+      if (!canCreateTasks(session)) return err('Forbidden', 403)
+      const body = await request.json()
+      const products = (Array.isArray(body.products) ? body.products : [])
+        .map(p => ({ code: String(p.code || '').trim(), name: String(p.name || '').trim(), dept: String(p.dept || '').trim() || null }))
+        .filter(p => p.code)
+      if (!products.length) return err('Add at least one product', 400)
+      const countFloor = body.count_floor !== false
+      const countWare  = body.count_warehouse !== false
+      if (!countFloor && !countWare) return err('Pick at least one count location', 400)
+      const scope = body.scope || {}
+      const allStores = !!scope.all_stores
+      const areaIds   = Array.isArray(scope.area_ids)  ? scope.area_ids  : []
+      const storeIds  = Array.isArray(scope.store_ids) ? scope.store_ids : []
+      let appliesTo = 'all'
+      if (!allStores) {
+        if (areaIds.length)       appliesTo = 'area'
+        else if (storeIds.length) appliesTo = 'stores'
+        else return err('Choose which stores to send to', 400)
+      }
+      const ins = await db.insert('stock_count_requests', {
+        title: String(body.title || '').trim() || null,
+        products, applies_to: appliesTo,
+        area_ids:  allStores ? [] : areaIds,
+        store_ids: allStores ? [] : storeIds,
+        count_floor: countFloor, count_warehouse: countWare, status: 'active',
+        created_by_name: session.display_name || session.username || null,
+        created_by_user_id: session.user_id || null,
+        created_at: new Date().toISOString()
+      })
+      return json(ins[0] ?? ins, 201)
+    }
+
+    // Buying side: close / reopen a request.
+    const scReqMatch = path.match(/^\/stock-count\/requests\/([a-f0-9-]{36})$/)
+    if (scReqMatch && method === 'PATCH') {
+      if (!canCreateTasks(session)) return err('Forbidden', 403)
+      const body = await request.json()
+      const status = body.status === 'closed' ? 'closed' : 'active'
+      const upd = await db.update('stock_count_requests', { id: `eq.${scReqMatch[1]}` }, {
+        status, closed_at: status === 'closed' ? new Date().toISOString() : null
+      })
+      return json(upd[0] ?? upd)
+    }
+
+    // Buying side: flat report for one request (on-page table + Excel export).
+    if (path === '/stock-count/report' && method === 'GET') {
+      if (!canCreateTasks(session)) return err('Forbidden', 403)
+      const reqId = url.searchParams.get('request_id')
+      if (!reqId) return err('request_id required', 400)
+      const [req] = await db.select('stock_count_requests', { select: '*', id: `eq.${reqId}`, limit: '1' })
+      if (!req) return err('Unknown request', 404)
+      const scope = await scopedStoreIds(db, session)
+      const allLines = await db.select('stock_count_lines', { select: '*', request_id: `eq.${reqId}` })
+      const lines = Array.isArray(scope) ? allLines.filter(l => scope.includes(l.store_id)) : allLines
+      const storeIds = [...new Set(lines.map(l => l.store_id))]
+      const stores = storeIds.length
+        ? await db.select('stores', { select: 'id,store_code,store_name', id: `in.(${storeIds.join(',')})` })
+        : []
+      const sMap = Object.fromEntries(stores.map(s => [s.id, s]))
+      const COLS    = ['store_code','store_name','product_code','product_name','floor','warehouse','total','counted_by','counted_at']
+      const HEADERS = ['Store Code','Store','Barcode','Product','Shop Floor','Warehouse','Total','Counted By','Counted At']
+      const rows = lines.map(l => {
+        const f = l.floor_qty, w = l.warehouse_qty
+        const s = sMap[l.store_id] || {}
+        return {
+          store_code: s.store_code || '', store_name: s.store_name || '',
+          product_code: l.product_code, product_name: l.product_name || '',
+          floor: f == null ? '' : f, warehouse: w == null ? '' : w,
+          total: (f == null && w == null) ? '' : (f || 0) + (w || 0),
+          counted_by: l.counted_by_name || '',
+          counted_at: l.counted_at ? fmtReportDate(l.counted_at) : ''
+        }
+      })
+      rows.sort((a, b) => (a.store_code + '|' + a.product_name).localeCompare(b.store_code + '|' + b.product_name))
+      return json({
+        request: { id: req.id, title: req.title, products: req.products, count_floor: req.count_floor, count_warehouse: req.count_warehouse, status: req.status },
+        cols: COLS, headers: HEADERS, rows
+      })
     }
 
     if (path === '/space-plan/grid' && method === 'GET') {

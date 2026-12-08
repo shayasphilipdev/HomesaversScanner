@@ -19,13 +19,14 @@ const ADMIN_TABS = [
 ]
 const SETTINGS_TAB = { to: '/admin/settings', label: 'Settings' }
 const TEMPLATE_TAB = { to: '/admin/task-templates', label: 'Task templates' }
+const STOCKCOUNT_TAB = { to: '/admin/stock-count', label: 'Stock counts' }
 
 export default function AdminNav() {
   const { session } = useStore()
   const tabs = []
   if (canAccessAdmin(session))     tabs.push(...ADMIN_TABS)
   if (canAccessSettings(session))  tabs.push(SETTINGS_TAB)
-  if (canAccessTemplates(session)) tabs.push(TEMPLATE_TAB)
+  if (canAccessTemplates(session)) tabs.push(TEMPLATE_TAB, STOCKCOUNT_TAB)
   if (!tabs.length) return null
 
   return (

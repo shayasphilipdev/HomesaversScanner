@@ -15,6 +15,7 @@ import StoreTasks from './pages/StoreTasks.jsx'
 import ProductQuery from './pages/ProductQuery.jsx'
 import ManagerDashboard from './pages/ManagerDashboard.jsx'
 import AdminTaskTemplates from './pages/AdminTaskTemplates.jsx'
+import AdminStockCount from './pages/AdminStockCount.jsx'
 import AdminStores from './pages/AdminStores.jsx'
 import AdminAreas from './pages/AdminAreas.jsx'
 import AdminUsers from './pages/AdminUsers.jsx'
@@ -157,6 +158,7 @@ function Shell() {
             <Route path="/dept-scan"     element={<DeptScan />} />
             <Route path="/manager"       element={<ManagerDashboard />} />
             <Route path="/admin/task-templates" element={<AdminGuard mode="templates"><AdminTaskTemplates /></AdminGuard>} />
+            <Route path="/admin/stock-count"    element={<AdminGuard mode="templates"><AdminStockCount /></AdminGuard>} />
             <Route path="/admin"            element={<Navigate to="/admin/stores" replace />} />
             <Route path="/admin/stores"     element={<AdminGuard><AdminStores /></AdminGuard>} />
             <Route path="/admin/areas"      element={<AdminGuard><AdminAreas /></AdminGuard>} />

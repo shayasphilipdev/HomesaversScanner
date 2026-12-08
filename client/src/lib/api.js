@@ -538,6 +538,16 @@ export const adminResetUserPin  = (id, pin) => request(`/admin/users/${id}/reset
 
 export const adminListEmployees = () => request('/admin/employees')
 
+// ── Stock Count Requests (Buying office → stores) ───────────────────────────
+// Store side:
+export const stockCountActive     = (storeId) => request(`/stock-count/active?storeId=${encodeURIComponent(storeId)}`)
+export const saveStockCountLine   = (body)    => request('/stock-count/lines', { method: 'POST', body })
+// Buying side:
+export const stockCountRequests   = (all = false) => request(`/stock-count/requests${all ? '?all=1' : ''}`)
+export const createStockCountRequest = (body) => request('/stock-count/requests', { method: 'POST', body })
+export const setStockCountRequestStatus = (id, status) => request(`/stock-count/requests/${id}`, { method: 'PATCH', body: { status } })
+export const stockCountReport     = (requestId) => request(`/stock-count/report?request_id=${encodeURIComponent(requestId)}`)
+
 // ── Store tasks (Phase 9D + 9E) ─────────────────────────────────────────────
 
 export const adminListTemplates   = () => request('/admin/task-templates')

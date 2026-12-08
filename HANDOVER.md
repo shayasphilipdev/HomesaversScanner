@@ -1062,3 +1062,46 @@ are primary so the keyboard is rarely opened; Save sits under the counts and rea
 NOT YET BUILT. On "go": new `stock_count_requests` table (+ per-store lines), request link in the
 Stock Count task, count screen writes floor/warehouse, Buying report + CSV. Reuses task type H
 (`TaskHForm`) patterns — that form currently counts shop floor only.
+
+---
+
+## 2026-12-08 — Stock Count Requests — BUILT & shipped
+
+Replaces the prototype. Buying office asks stores to count a product / short list
+(shop floor + warehouse); store counts it inside the existing Stock Count HO task;
+Buying pulls per-store totals with CSV export.
+
+### Database (migration applied live: supabase-migration-stock-count.sql)
+- `stock_count_requests` — id, title, products jsonb [{code,name,dept}] (snapshot,
+  no FK into products), applies_to (all|area|stores), area_ids[], store_ids[],
+  count_floor, count_warehouse, status (active|closed), created_by_*, timestamps.
+- `stock_count_lines` — request_id FK (cascade), store_id, product_code, product_name,
+  floor_qty, warehouse_qty (nullable), counted_by_*, counted_at.
+  UNIQUE(request_id, store_id, product_code) drives the upsert. No RLS (project norm).
+
+### API (functions/api/[[route]].js, before the space-plan block)
+- GET  /stock-count/active?storeId=   — store: active requests targeting that store + its lines
+- POST /stock-count/lines             — store: upsert one product's floor/warehouse count
+- GET  /stock-count/requests[?all=1]  — Buying: list + progress (stores_counted/targeted, lines)
+- POST /stock-count/requests          — Buying: create (products + scope + location flags)
+- PATCH /stock-count/requests/:id     — Buying: close/reopen
+- GET  /stock-count/report?request_id= — Buying: flat {cols,headers,rows} for table + Excel
+Store endpoints gated by scopedStoreIds(); Buying endpoints by canCreateTasks().
+API_REVISION bumped to 2026-12-08-stock-count (check GET /api/ping after deploy).
+
+### Frontend
+- client/src/components/forms/StockCountRequests.jsx — NEW. Renders above TaskHForm
+  for task type H. Pricer-gun layout from the approved prototype: green request card
+  → product list (multi) or straight to count (single) → two-up Shop floor / Warehouse
+  steppers + live total + Save; counts sit high so the keyboard never hides them.
+- client/src/components/TaskForm.jsx — case 'H' now renders <StockCountRequests/> + TaskHForm.
+- client/src/pages/AdminStockCount.jsx — NEW. Buying page: Create (barcode add via
+  scanLookup, ScopePicker targeting, floor/warehouse toggles) + Requests/reports
+  (progress, close/reopen, report table, Download Excel).
+- api.js: stockCountActive, saveStockCountLine, stockCountRequests,
+  createStockCountRequest, setStockCountRequestStatus, stockCountReport.
+- App.jsx route /admin/stock-count (AdminGuard mode="templates"); AdminNav "Stock counts"
+  tab for task creators.
+
+Verified: client builds clean (xlsx stubbed locally — cdn.sheetjs.com is proxy-blocked
+here; Cloudflare's build reaches it); Worker passes node --check.
