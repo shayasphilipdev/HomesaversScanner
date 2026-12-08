@@ -6175,6 +6175,10 @@ export async function onRequest(context) {
       if (wantTypes.length) {
         where.push(`task_type IN (${wantTypes.map(() => '?').join(',')})`)
         args.push(...wantTypes)
+        // No Department Check wanted: say so LITERALLY, so SQLite can use the
+        // partial index idx_archive_nonj_created (non-J rows only, ~300 of
+        // ~640k). Without it a type-filtered read scans every row in range.
+        if (!wantTypes.includes('J')) where.push(`task_type <> 'J'`)
       }
       const wantStatus = csvA(p.get('status'))
       if (wantStatus.length) {
