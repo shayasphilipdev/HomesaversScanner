@@ -5,7 +5,7 @@ fresh Claude session opening this repo cold, **read this file first** — it has
 the architecture, data model, every module, recent changes, known issues, and
 the project memory all in one place.
 
-*Last updated: 2026-11-09.*
+*Last updated: 2026-12-09.*
 
 ---
 
@@ -368,8 +368,20 @@ below.)
   primary barcode. Columns: `product_code(=ean) · product_description · selling_price ·
   category(=item_group) · subcategory(=item_subgrp_id) · product_barcode(=barcode_no) ·
   product_status · barcode_status · product_type · supplier(=supl_id)`.
+  It is also the **Item Master** that Send to Price Intelligence checks codes
+  against (2026-12-09).
 - **Scan lookup chain:** scan → `alt_barcodes.barcode_no` → `ean_barcode` →
   `prices.ean_barcode` → `item_group` (department).
+
+**Stock Count Requests** (2026-12-08, `supabase-migration-stock-count.sql`)
+- `stock_count_requests` — one per Buying request. `title · products jsonb
+  [{code,name,dept}] (snapshot, no FK) · applies_to all|area|stores · area_ids[] ·
+  store_ids[] · count_floor · count_warehouse · status active|closed ·
+  created_by_* · created_at · closed_at`.
+- `stock_count_lines` — one per (request, store, product). `floor_qty ·
+  warehouse_qty` (nullable until counted; total computed in the app) ·
+  `counted_by_* · counted_at`. `UNIQUE(request_id, store_id, product_code)`
+  drives the upsert. FK to requests ON DELETE CASCADE.
 
 **Suppliers**
 - `suppliers` — `supplier_code · supplier_name · is_active · timestamps`.
@@ -494,6 +506,13 @@ below.)
   attach+snip controls collapse onto one line, and the **"Canned" reply
   picker is now labelled "Pre-set"** (the underlying `lookup_options` kind
   stays `canned_reply`).
+- **Stock Count Requests** (added 2026-12-08): Buying asks stores to count a
+  product or short list on shop floor + warehouse (Admin → Stock counts); the
+  request appears at the top of the Stock Count (H) task. See "Done 2026-12-02
+  → 2026-12-09" item 4.
+- **Send to Price Intelligence** (added 2026-12-09): Reports → HO records button
+  that sends the selected products (item codes + notes + reason code) to the
+  Price Intelligence app's Pricing as a new batch. See the same section, item 6.
 - **Competition** (`/competition`, added 2026-08-13): per-store competitor
   capture for all users — dropdown-driven form (retailer from a shared,
   user-extensible `competitor_retailers` list seeded with ~100 Irish chains;
@@ -4198,10 +4217,105 @@ scanning) and the DB size alarm crossing 60%+.
   - Department Check and PO to Order: "Offer: name" only, under the result strip.
 - Not yet checked on a handheld. Test item: 1000041994800 (DOLL IN SEAT).
 
+
+## Done 2026-12-02 → 2026-12-09 — Usage cards, Stock Count Requests, Admin → Settings, Send to Price Intelligence
+
+1. **D1 "5,000,000 rows read/day" block (2026-12-01) — cause and fix.** Wide
+   all-stores ranges on `/reports/archive` scanned ~675k D1 rows each. The
+   archive read is now scope-aware: a store-scoped report keeps the full
+   history (served by the index); an all-stores report is capped to 31 days.
+2. **Admin → Settings usage cards** (compact, Settings only). `/admin/capacity`
+   returns `{ supabase:{db,storage,tables}, d1:{databases[]} }` (module cache
+   5 min, `?fresh=1` bypasses). `/admin/cloudflare-usage` gives requests
+   (Pages + Workers) and account-wide D1 rows read/written against the free
+   limits (5M read, 100k written per day). New RPC `usage_stats()`
+   (`supabase-migration-usage-stats.sql`, SECURITY DEFINER, reads
+   `pg_class` stats only, granted to anon because the Worker holds only the
+   anon key).
+   **Outage on the first deploy:** the response shape changed and
+   `CapacityAlert.jsx` (in the Nav on every page, admin only) still read the
+   old `stats.db.limit_bytes`, so admins saw "Something went wrong" everywhere.
+   Rolled back, fixed CapacityAlert for the new shape, redeployed.
+   **Lesson: when an API's response shape changes, grep every consumer.**
+3. **Project skills** installed as plain folder copies in `.claude/skills/`
+   (record in `.claude/skills/SOURCES.md`): `impeccable` (Apache 2.0, design
+   hook NOT enabled), `ux-heuristics`, `improve-retention`, `hooked-ux`
+   (wondelai, MIT), `ui-ux-pro-max` (nextlevelbuilder, MIT; local Python search
+   over bundled CSVs, `scripts/__pycache__` ignored). A new session lists them.
+4. **Stock Count Requests** (Buying → stores). Buying creates a request (one
+   product or a short list, scoped all / area / stores, Shop floor and/or
+   Warehouse) on **Admin → Stock counts** (`AdminStockCount.jsx`). It shows as a
+   green "Requested by Buying office" card at the top of the existing **Stock
+   Count (H)** task (`forms/StockCountRequests.jsx`, rendered above
+   `TaskHForm`). Pricer-gun layout: Shop floor and Warehouse side by side with
+   ± steppers and a live total, Save under them, so the on-screen keyboard
+   (bottom half) never hides the fields. Buying sees progress per request,
+   closes/reopens it, and opens a per-store report with Excel export.
+   API: `GET /stock-count/active?storeId=` and `POST /stock-count/lines`
+   (store, scoped by `scopedStoreIds`); `GET/POST /stock-count/requests`,
+   `PATCH /stock-count/requests/:id`, `GET /stock-count/report?request_id=`
+   (task creators). Tables in §5. Prototype approved first.
+5. **Admin reorganised (Price Intelligence Settings layout).** Top admin tabs
+   are now only **Products · Task templates · Stock counts · Settings**.
+   **Settings is Admin-only** and holds grouped sub-sections (group row, then
+   sub-tabs — `SettingsTabs.jsx` + `SettingsLayout.jsx`, nested routes):
+   System → App settings; Stores & people → Stores · Areas · Employees · User
+   accounts; Catalogue → Suppliers · Reason/Size lookups · Space Plan. Old
+   `/admin/<x>` URLs redirect to `/admin/settings/<x>`; `/admin` →
+   `/admin/products`. **Access change (owner's choice):** Buying Manager and
+   Buying Head no longer see the sections that moved into Settings; they keep
+   Products, Task templates and Stock counts. Area/Store Managers keep Task
+   templates and Stock counts only.
+6. **Send to Price Intelligence** — owner confirmed working 2026-12-09. A
+   "📊 Send to Price Intelligence" button in **Reports → HO records** (back
+   office, beside "Send to Pricing") sends the selected records' products to the
+   Homesavers Price Intelligence (HPI) app's Pricing console as a new batch.
+   - **Server to server only:** the Scanner Worker calls
+     `POST https://app.homesavers-priceintelligence.workers.dev/api/machine/pricing/scanner`
+     with `Authorization: Bearer <HPI_SCANNER_KEY>`. HPI holds the same value
+     as `SCANNER_SECRET`. The key lives **only** in Cloudflare — never in code,
+     git, the page, logs, or a Claude session. `HPI_API_URL` can override the
+     address but is not needed.
+   - **Body:** `{ batch_name, product_codes, sent_by, products }`.
+     `batch_name` = `Scanner DD-MM-YYYY HH:MM:SS` (Irish time; HPI uses it as the
+     title as-is; same name = same batch). `product_codes` = the Homesavers item
+     codes. `products` = `[{ product_code, notes, reason_code }]` — Notes from
+     `task_records.notes`, Reason Code from `details.reason_code` (only Wrong
+     Prices / Wrong Was-Now records have one), `""` when absent, and values from
+     several records with the same code joined with ` | `.
+   - **Item code mapping (important):** in `task_records` the item code is in
+     **`product_barcode`** (`product_code` holds the scanned retail barcode).
+     Each code is checked against the Item Master (`product_master` view)
+     before sending; codes not in it are never sent and are listed on screen.
+   - **Answer:** `{ batch_id, url, added, already, not_added }`; 401 = keys
+     differ, 400 = bad body. Reports shows "N products sent", "M were already
+     there", the batch name, an **Open in Price Intelligence ↗** link and every
+     product not used. The selection is kept on error.
+   - The button appears only when `HPI_SCANNER_KEY` is set (`/app-config` →
+     `hpi_pricing_enabled`). API_REVISION `2026-12-09-hpi-pricing-v3`.
+   - The HPI side (endpoint, storing notes/reason) belongs to the Price
+     Intelligence project/session; agree any change to this contract with it
+     through the owner.
+7. **Documents made for the business (not code):** a one-page Space Plan
+   status workbook (Planned / Entered / Not planned per store), PO to Order
+   quick guides + covering email, and a one-page scanner sheet for keeping the
+   UPC check digit (UPC-A / UPC-E0 "Check Transmit" ON).
+
 ---
 
 ## 12. Known issues / watch-outs
 
+- **Send to Price Intelligence depends on two apps agreeing.** The contract in
+  "Done 2026-12-02 → 2026-12-09" item 6 is shared with the Price Intelligence
+  project. Change it only through the owner, both sides together. If sends
+  start failing with 401, the two keys (`HPI_SCANNER_KEY` here,
+  `SCANNER_SECRET` in HPI) no longer match.
+- **An unused branch `claude/scanner-pricing-ingest` exists on the Price
+  Intelligence repo** — an early attempt from this project's session before
+  HPI built its own endpoint. Unmerged; the owner decides what to do with it.
+  Do not merge it.
+- **Env var changes on Pages need a new deployment** (Deployments → ⋯ → Retry,
+  or any push to `main`) before the Worker sees them.
 - **Scan Doctor is deliberately test-only — do not ship it to live.** Decided by
   the business owner 2026-09-21, after Department Scan went live. The page
   (`/scan-doctor`, `client/src/pages/ScanDoctor.jsx`) and its upload endpoint
@@ -4312,9 +4426,11 @@ cd C:\Scraping\homesavers-scanner ; npx wrangler pages dev --proxy 5173 # :8788
   for data) against project `eggspkdengnxktwkdwpw`. RLS off; grant anon on new
   tables and mirror the no-RLS setup.
 - Deploy: just `git push` to `main`.
-- Common ops: add a store (Admin → Stores / SQL); manage employees (Admin →
-  Employees, scope via `ScopePicker`); enable Space Plan equipment (Admin →
-  Space Plan); manage suppliers (Admin → Suppliers).
+- Common ops (all under **Admin → Settings**, Admin role only, since
+  2026-12-08): add a store (Settings → Stores & people → Stores / SQL); manage
+  employees (Settings → Employees, scope via `ScopePicker`); enable Space Plan
+  equipment (Settings → Catalogue → Space Plan); manage suppliers (Settings →
+  Catalogue → Suppliers). Stock count requests: Admin → Stock counts.
 
 ---
 
