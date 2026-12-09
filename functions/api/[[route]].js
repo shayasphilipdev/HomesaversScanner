@@ -217,7 +217,7 @@ async function authenticate(request, env) {
 // buying_head · admin.
 // Bumped by hand when a deploy needs to be verifiable from outside; returned
 // by the public GET /ping so `curl .../api/ping` says which build is live.
-const API_REVISION   = '2026-12-09-hpi-pricing-v2'
+const API_REVISION   = '2026-12-09-hpi-pricing-v3'
 
 const STORE_ROLES    = ['sales_assistant', 'supervisor', 'assistant_store_manager', 'store_manager']
 const BO_ROLES       = ['area_manager', 'support_admin', 'buying_manager', 'buying_head', 'admin']
@@ -2732,7 +2732,7 @@ export async function onRequest(context) {
       const ids = (Array.isArray(body.record_ids) ? body.record_ids : []).filter(id => /^[a-f0-9-]{36}$/.test(id))
       if (!ids.length) return err('record_ids required', 400)
 
-      const records = await db.select('task_records', { select: 'id,product_barcode', id: `in.(${ids.join(',')})` })
+      const records = await db.select('task_records', { select: 'id,product_barcode,notes,details', id: `in.(${ids.join(',')})` })
       // The item code is product_barcode; dedupe and drop blanks.
       const codes = [...new Set(records.map(r => (r.product_barcode || '').trim()).filter(Boolean))]
       if (!codes.length) return err('None of the selected records has a product code.', 400)
@@ -2754,8 +2754,31 @@ export async function onRequest(context) {
         not_added: [], not_in_item_master: notInMaster
       })
 
+      // Notes and Reason Code per product (owner, 9 Dec 2026). Notes = the
+      // record's `notes`; Reason Code = details.reason_code (only Wrong Prices /
+      // Wrong Was-Now tasks have one). Empty string when a record has none. When
+      // several selected records share a product code, their distinct non-empty
+      // values are joined with " | " so nothing is lost.
+      const detailOf = new Map()   // code -> { notes:Set, reasons:Set }
+      for (const r of records) {
+        const code = (r.product_barcode || '').trim()
+        if (!code) continue
+        const d = detailOf.get(code) || { notes: new Set(), reasons: new Set() }
+        const n = typeof r.notes === 'string' ? r.notes.trim() : ''
+        const rc = r.details && typeof r.details.reason_code === 'string' ? r.details.reason_code.trim() : ''
+        if (n) d.notes.add(n)
+        if (rc) d.reasons.add(rc)
+        detailOf.set(code, d)
+      }
+      const products = valid.map(c => {
+        const d = detailOf.get(c) || { notes: new Set(), reasons: new Set() }
+        return { product_code: c, notes: [...d.notes].join(' | '), reason_code: [...d.reasons].join(' | ') }
+      })
+
       // Forward to HPI (server-to-server, Bearer = the shared key). Agreed body:
-      // { batch_name, product_codes, sent_by } — nothing else.
+      // { batch_name, product_codes, sent_by } plus `products` (one entry per
+      // code with notes + reason_code). product_codes stays so the send keeps
+      // working on an HPI that does not read `products` yet.
       const base = String(env.HPI_API_URL || 'https://app.homesavers-priceintelligence.workers.dev/api').replace(/\/+$/, '')
       const endpoint = /\/machine\/pricing\/scanner$/.test(base) ? base : `${base}/machine/pricing/scanner`
       let piRes
@@ -2766,7 +2789,8 @@ export async function onRequest(context) {
           body: JSON.stringify({
             batch_name:    batchName,
             product_codes: valid,
-            sent_by:       session.display_name || session.username || null
+            sent_by:       session.display_name || session.username || null,
+            products
           })
         })
         const text = await resp.text()

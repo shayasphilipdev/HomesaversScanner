@@ -1217,3 +1217,18 @@ copied into the session. The owner tests with the button.
 
 The branch `claude/scanner-pricing-ingest` on the PriceIntelligence repo is an
 abandoned earlier attempt — unmerged; the owner decides whether to delete it.
+
+---
+
+## 2026-12-09 — Send to Price Intelligence: Notes + Reason Code added
+
+Owner confirmed the button works. Added per-product Notes and Reason Code.
+Body is now: { batch_name, product_codes, sent_by, products }
+- products: [{ product_code, notes, reason_code }] — one entry per code in
+  product_codes. notes = task_records.notes; reason_code = details.reason_code
+  (only Wrong Prices (C) / Wrong Was-Now (N) records have one). "" when absent.
+  Several records with the same code → distinct values joined with " | ".
+- product_codes kept unchanged so the send keeps working before HPI reads
+  `products` (HPI's live handler ignores unknown fields — checked read-only).
+HPI session must store/show notes + reason_code (prompt given to the owner).
+API_REVISION → 2026-12-09-hpi-pricing-v3.
