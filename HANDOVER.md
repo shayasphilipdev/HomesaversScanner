@@ -1188,3 +1188,32 @@ Send-to-Pricing UX. Cross-app: Scanner Worker → HPI Worker (server-to-server).
   same value as the Scanner's HPI_SCANNER_KEY.
 Verified: Scanner Worker node --check OK + client build OK; PI `tsc --noEmit`
 clean (only the pre-existing generated embedded/manifest gap remains).
+
+---
+
+## 2026-12-09 — Send to Price Intelligence: final agreed contract (supersedes the entry above)
+
+The HPI endpoint was built by the Price Intelligence session (not by this one).
+Contract agreed between the two sessions via the owner, and live on HPI:
+
+POST https://app.homesavers-priceintelligence.workers.dev/api/machine/pricing/scanner
+Authorization: Bearer <HPI_SCANNER_KEY>   (HPI holds the same value as SCANNER_SECRET)
+Body: { batch_name: "Scanner DD-MM-YYYY HH:MM:SS", product_codes: [...], sent_by }
+- batch_name: Irish time; used by HPI as the title as-is (≤80). Same name = same batch.
+- product_codes: item codes from task_records.product_barcode, already filtered
+  to product_master. task_id / barcode are NOT sent.
+Reply 200: { batch_id, url, added, already, not_added, ... } (other fields ignored).
+401 = keys differ; 400 = bad body.
+
+Scanner config now needs ONLY `HPI_SCANNER_KEY` (HPI_API_URL optional override).
+Reports shows a result panel: "N products sent", "M were already there", batch
+name, "Open in Price Intelligence ↗" link, and every product not used (not in
+our Item Master / not recognised by HPI). Selection kept on error. API_REVISION
+→ 2026-12-09-hpi-pricing-v2.
+
+Live round trip NOT run from the Claude session: the HPI host is proxy-blocked
+there, and the key must live only in Cloudflare (agreed rule), so it was not
+copied into the session. The owner tests with the button.
+
+The branch `claude/scanner-pricing-ingest` on the PriceIntelligence repo is an
+abandoned earlier attempt — unmerged; the owner decides whether to delete it.
