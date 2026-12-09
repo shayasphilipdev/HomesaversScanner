@@ -487,6 +487,9 @@ export const adminSetSpacePlanned      = (store_id, equipment_id, planned_count)
 
 // ── Pricing (back office) ────────────────────────────────────────────────────
 export const sendToPricing     = (record_ids) => request('/pricing/items', { method: 'POST', body: { record_ids } })
+// Push selected records' product codes to the Price Intelligence app's Pricing
+// (checked against the Item Master first; only the item code is sent).
+export const sendToPriceIntelligence = (record_ids) => request('/pricing/send-to-price-intelligence', { method: 'POST', body: { record_ids } })
 const pricingQuery = ({ status, taskTypes, from, to } = {}) => {
   const q = new URLSearchParams()
   if (status && status !== 'all')        q.set('status', status)

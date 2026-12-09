@@ -1141,3 +1141,50 @@ managers keep Task templates + Stock counts only. Settings = admin only, unchang
   .settings-subtab (both themes; strong active state).
 Verified: client builds clean (xlsx stubbed; cdn.sheetjs.com proxy-blocked here).
 Reference repo cloned at /home/user/priceintelligence (not modified).
+
+---
+
+## 2026-12-09 — Send products from Scanner → Price Intelligence Pricing
+
+A "📊 Send to Price Intelligence" button in Reports (next to "Send to Pricing"),
+back-office only, pushes the selected records' PRODUCT CODES to the HPI
+(Homesavers Price Intelligence) app's Pricing console. Mirrors the existing
+Send-to-Pricing UX. Cross-app: Scanner Worker → HPI Worker (server-to-server).
+
+### Key mapping (verified against real data — important)
+- The "product code" = the Homesavers ITEM CODE (e.g. 09-02-239-00).
+- In `task_records` the item code is stored in **`product_barcode`** (field names
+  are swapped there: `product_code` = scanned retail barcode, `product_barcode`
+  = item code). So the code sent is `rec.product_barcode`.
+- Item Master = the Scanner's **`product_master`** table (its `product_code`
+  column holds the item code). Each code is checked against it BEFORE sending;
+  codes not in the master are skipped and reported, never sent.
+- HPI identifies items by `hs_items.item_code` and runs its own check too
+  (addItems → `unknown`). So there are two gates.
+- ONLY the item code is sent. Nothing else.
+
+### Scanner (HomesaversScanner) changes
+- functions/api/[[route]].js:
+  - POST /pricing/send-to-price-intelligence {record_ids} — back-office; reads
+    product_barcode; validates vs product_master; forwards valid codes to HPI
+    with `Authorization: Bearer <HPI_SCANNER_KEY>`; returns {sent, added, already,
+    unknown, not_in_item_master, batch_id}. 503 if not configured.
+  - /app-config now returns `hpi_pricing_enabled` = !!(HPI_API_URL && HPI_SCANNER_KEY).
+  - API_REVISION → 2026-12-09-hpi-pricing.
+- client: api.js sendToPriceIntelligence(); Reports.jsx handler + button (hidden
+  until hpi_pricing_enabled).
+- NEEDS two Cloudflare Pages env vars (owner is setting them):
+  - `HPI_SCANNER_KEY`  = the shared secret (same value as HPI's SCANNER_SECRET)
+  - `HPI_API_URL`      = HPI API base, e.g. https://<hpi-worker>/  (the code appends
+                         /machine/pricing/scanner if not already present)
+
+### Price Intelligence (shayasphilipdev/PriceIntelligence) changes — on branch
+`claude/scanner-pricing-ingest` (NOT merged; owner to review + deploy)
+- api/src/types.ts: Env.SCANNER_SECRET; Caller.machine += 'scanner'.
+- api/src/auth.ts: authenticateMachine handles 'machine:scanner' → SCANNER_SECRET.
+- api/src/routes/pricing.ts: POST /machine/pricing/scanner (machine:scanner) —
+  creates a manual pricing_batch "Homesavers Scanner <date>", addItems(codes).
+- NEEDS HPI Worker secret `SCANNER_SECRET` (wrangler secret put), min 32 chars,
+  same value as the Scanner's HPI_SCANNER_KEY.
+Verified: Scanner Worker node --check OK + client build OK; PI `tsc --noEmit`
+clean (only the pre-existing generated embedded/manifest gap remains).

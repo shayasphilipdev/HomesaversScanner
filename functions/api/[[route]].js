@@ -217,7 +217,7 @@ async function authenticate(request, env) {
 // buying_head · admin.
 // Bumped by hand when a deploy needs to be verifiable from outside; returned
 // by the public GET /ping so `curl .../api/ping` says which build is live.
-const API_REVISION   = '2026-12-08-stock-count'
+const API_REVISION   = '2026-12-09-hpi-pricing'
 
 const STORE_ROLES    = ['sales_assistant', 'supervisor', 'assistant_store_manager', 'store_manager']
 const BO_ROLES       = ['area_manager', 'support_admin', 'buying_manager', 'buying_head', 'admin']
@@ -2701,6 +2701,70 @@ export async function onRequest(context) {
       return json({ added: toInsert.length, skipped: records.length - toInsert.length })
     }
 
+    // POST /pricing/send-to-price-intelligence { record_ids: [...] }
+    // Push selected records' PRODUCT CODES (the Homesavers item code) to the
+    // Homesavers Price Intelligence app's Pricing console. Only the product code
+    // is sent — nothing else. Each code is CHECKED AGAINST THE ITEM MASTER
+    // (product_master.product_code) first; codes not in the master are skipped
+    // and reported back, never sent. HPI runs its own Item-Master check too and
+    // reports any it does not recognise.
+    //
+    // In task_records the Homesavers item code lives in `product_barcode`
+    // (the field names are swapped there: product_code holds the scanned retail
+    // barcode, product_barcode holds the item code). So the code sent is
+    // rec.product_barcode.
+    if (path === '/pricing/send-to-price-intelligence' && method === 'POST') {
+      if (!isBackOffice(session)) return err('Forbidden', 403)
+      if (!env.HPI_API_URL || !env.HPI_SCANNER_KEY)
+        return err('Price Intelligence link is not configured yet (HPI_API_URL / HPI_SCANNER_KEY).', 503)
+      const body = await request.json()
+      const ids = (Array.isArray(body.record_ids) ? body.record_ids : []).filter(id => /^[a-f0-9-]{36}$/.test(id))
+      if (!ids.length) return err('record_ids required', 400)
+
+      const records = await db.select('task_records', { select: 'id,product_barcode', id: `in.(${ids.join(',')})` })
+      // The item code is product_barcode; dedupe and drop blanks.
+      const codes = [...new Set(records.map(r => (r.product_barcode || '').trim()).filter(Boolean))]
+      if (!codes.length) return err('None of the selected records has a product code.', 400)
+
+      // Item Master check — keep only codes that exist in product_master.
+      const inMaster = new Set()
+      for (let i = 0; i < codes.length; i += 200) {
+        const chunk = codes.slice(i, i + 200)
+        const rows = await db.select('product_master', { select: 'product_code', product_code: `in.(${chunk.map(c => `"${c}"`).join(',')})` })
+        for (const r of rows) inMaster.add(String(r.product_code))
+      }
+      const valid   = codes.filter(c => inMaster.has(c))
+      const notInMaster = codes.filter(c => !inMaster.has(c))
+      if (!valid.length) return json({ sent: 0, added: 0, not_in_item_master: notInMaster, unknown: [], batch_id: null })
+
+      // Forward to HPI (server-to-server, Bearer = the shared key).
+      const base = String(env.HPI_API_URL).replace(/\/+$/, '')
+      const endpoint = /\/machine\/pricing\/scanner$/.test(base) ? base : `${base}/machine/pricing/scanner`
+      let piRes
+      try {
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${env.HPI_SCANNER_KEY}` },
+          body: JSON.stringify({ item_codes: valid, title: `Homesavers Scanner ${new Date().toISOString().slice(0, 10)}` })
+        })
+        const text = await resp.text()
+        let data = null; try { data = text ? JSON.parse(text) : null } catch {}
+        if (!resp.ok) return err(`Price Intelligence rejected the send (${resp.status})${data?.error?.message ? ': ' + data.error.message : ''}`, 502)
+        piRes = data || {}
+      } catch (e) {
+        return err('Could not reach Price Intelligence: ' + (e?.message || 'network error'), 502)
+      }
+
+      return json({
+        sent:    valid.length,
+        added:   piRes.added ?? 0,
+        already: piRes.already ?? 0,
+        unknown: piRes.unknown ?? [],        // in our master but not HPI's
+        not_in_item_master: notInMaster,     // not in our master, never sent
+        batch_id: piRes.batch_id ?? null
+      })
+    }
+
     // GET /pricing/items?status=to_price|priced&task_type=B,G&from=&to= — the Pricing page grid.
     if (path === '/pricing/items' && method === 'GET') {
       if (!isBackOffice(session)) return err('Forbidden', 403)
@@ -4370,6 +4434,10 @@ export async function onRequest(context) {
         scanner_camera_enabled: byKey.scanner_camera_enabled === 'true',
         // Default ON when the row is absent, so a fresh deploy shows the module.
         competition_enabled: byKey.competition_enabled !== 'false',
+        // Whether the "Send to Price Intelligence" button in Reports is live —
+        // true only once both the HPI endpoint URL and the shared key are set
+        // as Worker env vars. Hides a dead button until it's configured.
+        hpi_pricing_enabled: !!(env.HPI_API_URL && env.HPI_SCANNER_KEY),
         retention: {
           live_days:    liveDays,
           archive_days: archiveDays,

@@ -6,7 +6,7 @@ import {
   bulkDeleteTaskRecords, deleteJkMatching,
   adminListTemplates, getStoreTaskReportRows,
   clearToken, getProductMaster, getProductMasterFilters,
-  getSpacePlanReport, getCompetitorReport, sendToPricing, getBmReductions,
+  getSpacePlanReport, getCompetitorReport, sendToPricing, sendToPriceIntelligence, getBmReductions,
   reverseTaskRecordStatus, getDuplicateKeys,
   getMessageRecipients, assignTaskRecord, unassignTaskRecord
 } from '../lib/api.js'
@@ -1108,6 +1108,28 @@ function HQReports() {
     }
   }
 
+  // Send the selected records' PRODUCT CODES to the Price Intelligence app's
+  // Pricing. Only the item code is sent, and only after it's checked against our
+  // Item Master; codes not in the master are skipped and reported.
+  const sendSelectedToPriceIntelligence = async () => {
+    if (!selected.size) return
+    setBusy(true); setError('')
+    try {
+      const res = await sendToPriceIntelligence([...selected])
+      const bits = [`${res.added} sent to Price Intelligence`]
+      if (res.already) bits.push(`${res.already} already in a batch`)
+      const skipped = (res.not_in_item_master?.length || 0) + (res.unknown?.length || 0)
+      if (skipped) bits.push(`${skipped} skipped (not in Item Master)`)
+      if (res.added) toast.success(bits.join(' · '))
+      else toast.info(bits.join(' · '))
+      setSelected(new Set())
+    } catch (e) {
+      setError(e.message); toast.error(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div>
       <div className="card">
@@ -1285,6 +1307,12 @@ function HQReports() {
                     title="Copy the selected records to the Pricing page (originals stay here)">
                     € Send to Pricing{selected.size ? ` (${selected.size})` : ''}
                   </button>
+                  {appConfig?.hpi_pricing_enabled && (
+                    <button className="btn btn-sm btn-outline" disabled={busy || !selected.size} onClick={sendSelectedToPriceIntelligence}
+                      title="Send the selected products' codes to the Price Intelligence Pricing console (checked against the Item Master first)">
+                      📊 Send to Price Intelligence{selected.size ? ` (${selected.size})` : ''}
+                    </button>
+                  )}
                   {isAdmin && (
                     <button className="btn btn-sm" disabled={busy || !selected.size} onClick={() => setDeleteTarget({ ids: [...selected] })}
                       title={selected.size ? 'Permanently delete the selected records' : 'Tick one or more rows to delete'}
