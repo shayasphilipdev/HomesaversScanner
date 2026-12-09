@@ -532,6 +532,11 @@ function HQReports() {
   const [downloading, setDownloading] = useState(false)
   const [busy, setBusy]               = useState(false)
   const [error, setError]             = useState('')
+  // Last "Send to Price Intelligence" result — kept on screen (not just a toast)
+  // so the "Open in Price Intelligence" link and the list of products it could
+  // not use stay readable.
+  const [piResult, setPiResult]       = useState(null)
+  const [piSending, setPiSending]     = useState(false)
   const [expandedMessages, setExpandedMessages] = useState(new Set())
   const toggleMessages = (id) => setExpandedMessages(prev => {
     const next = new Set(prev)
@@ -1112,21 +1117,21 @@ function HQReports() {
   // Pricing. Only the item code is sent, and only after it's checked against our
   // Item Master; codes not in the master are skipped and reported.
   const sendSelectedToPriceIntelligence = async () => {
-    if (!selected.size) return
-    setBusy(true); setError('')
+    if (!selected.size || piSending) return
+    setBusy(true); setPiSending(true); setError(''); setPiResult(null)
     try {
       const res = await sendToPriceIntelligence([...selected])
-      const bits = [`${res.added} sent to Price Intelligence`]
-      if (res.already) bits.push(`${res.already} already in a batch`)
-      const skipped = (res.not_in_item_master?.length || 0) + (res.unknown?.length || 0)
-      if (skipped) bits.push(`${skipped} skipped (not in Item Master)`)
-      if (res.added) toast.success(bits.join(' · '))
-      else toast.info(bits.join(' · '))
+      setPiResult(res)
+      const msg = `${res.added} product${res.added === 1 ? '' : 's'} sent to Price Intelligence`
+        + (res.already ? ` · ${res.already} were already there` : '')
+      if (res.added || res.already) toast.success(msg)
+      else toast.info('Nothing was sent — see the list below.')
       setSelected(new Set())
     } catch (e) {
+      // Keep the selection so the person can try again.
       setError(e.message); toast.error(e.message)
     } finally {
-      setBusy(false)
+      setBusy(false); setPiSending(false)
     }
   }
 
@@ -1308,9 +1313,9 @@ function HQReports() {
                     € Send to Pricing{selected.size ? ` (${selected.size})` : ''}
                   </button>
                   {appConfig?.hpi_pricing_enabled && (
-                    <button className="btn btn-sm btn-outline" disabled={busy || !selected.size} onClick={sendSelectedToPriceIntelligence}
+                    <button className="btn btn-sm btn-outline" disabled={busy || piSending || !selected.size} onClick={sendSelectedToPriceIntelligence}
                       title="Send the selected products' codes to the Price Intelligence Pricing console (checked against the Item Master first)">
-                      📊 Send to Price Intelligence{selected.size ? ` (${selected.size})` : ''}
+                      {piSending ? 'Sending…' : <>📊 Send to Price Intelligence{selected.size ? ` (${selected.size})` : ''}</>}
                     </button>
                   )}
                   {isAdmin && (
@@ -1350,6 +1355,42 @@ function HQReports() {
               )}
             </div>
           </div>
+
+          {/* Result of the last "Send to Price Intelligence": counts, a link to
+              the batch, and every product it could not use. */}
+          {piResult && (() => {
+            const notUsed = [
+              ...(piResult.not_in_item_master || []).map(c => ({ code: c, why: 'not in the Item Master' })),
+              ...(piResult.not_added || []).map(c => ({ code: c, why: 'not recognised by Price Intelligence' })),
+            ]
+            return (
+              <div style={{ margin: '8px 0 12px', padding: '10px 12px', border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-soft)' }}>
+                <div className="flex-row" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <strong>
+                    {piResult.added} product{piResult.added === 1 ? '' : 's'} sent to Price Intelligence
+                  </strong>
+                  {piResult.already > 0 && <span className="note">· {piResult.already} were already there</span>}
+                  {piResult.batch_name && <span className="note">· batch “{piResult.batch_name}”</span>}
+                  {piResult.url && (
+                    <a href={piResult.url} target="_blank" rel="noopener noreferrer" className="btn btn-sm btn-primary">
+                      Open in Price Intelligence ↗
+                    </a>
+                  )}
+                  <button className="btn btn-sm btn-outline" style={{ marginLeft: 'auto' }} onClick={() => setPiResult(null)}>Dismiss</button>
+                </div>
+                {notUsed.length > 0 && (
+                  <div style={{ marginTop: 8, fontSize: 13 }}>
+                    <div className="note" style={{ marginBottom: 4 }}>
+                      {notUsed.length} product{notUsed.length === 1 ? '' : 's'} could not be used:
+                    </div>
+                    <ul style={{ margin: 0, paddingLeft: 18 }}>
+                      {notUsed.map(n => <li key={n.code + n.why}><code>{n.code}</code> — {n.why}</li>)}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )
+          })()}
 
           <div className="table-wrap table-wrap--tall">
             <table>

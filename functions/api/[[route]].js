@@ -217,7 +217,7 @@ async function authenticate(request, env) {
 // buying_head · admin.
 // Bumped by hand when a deploy needs to be verifiable from outside; returned
 // by the public GET /ping so `curl .../api/ping` says which build is live.
-const API_REVISION   = '2026-12-09-hpi-pricing'
+const API_REVISION   = '2026-12-09-hpi-pricing-v2'
 
 const STORE_ROLES    = ['sales_assistant', 'supervisor', 'assistant_store_manager', 'store_manager']
 const BO_ROLES       = ['area_manager', 'support_admin', 'buying_manager', 'buying_head', 'admin']
@@ -408,6 +408,17 @@ async function resolvePrefixedScan(db, raw) {
     if (hit) return { lookup: hit, code: hit.recovered_from ? hit.barcode_no : code }
   }
   return null
+}
+
+// "DD-MM-YYYY HH:MM:SS" in Irish time. Used for the Price Intelligence batch
+// name ("Scanner 09-12-2026 14:30:00").
+function fmtDublinStamp(d) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Dublin', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+  }).formatToParts(d)
+  const g = (t) => (parts.find(p => p.type === t) || {}).value || '00'
+  return `${g('day')}-${g('month')}-${g('year')} ${g('hour')}:${g('minute')}:${g('second')}`
 }
 
 // When a record was actually scanned, as reported by the device.
@@ -2715,8 +2726,8 @@ export async function onRequest(context) {
     // rec.product_barcode.
     if (path === '/pricing/send-to-price-intelligence' && method === 'POST') {
       if (!isBackOffice(session)) return err('Forbidden', 403)
-      if (!env.HPI_API_URL || !env.HPI_SCANNER_KEY)
-        return err('Price Intelligence link is not configured yet (HPI_API_URL / HPI_SCANNER_KEY).', 503)
+      if (!env.HPI_SCANNER_KEY)
+        return err('Price Intelligence link is not configured yet (HPI_SCANNER_KEY).', 503)
       const body = await request.json()
       const ids = (Array.isArray(body.record_ids) ? body.record_ids : []).filter(id => /^[a-f0-9-]{36}$/.test(id))
       if (!ids.length) return err('record_ids required', 400)
@@ -2735,20 +2746,32 @@ export async function onRequest(context) {
       }
       const valid   = codes.filter(c => inMaster.has(c))
       const notInMaster = codes.filter(c => !inMaster.has(c))
-      if (!valid.length) return json({ sent: 0, added: 0, not_in_item_master: notInMaster, unknown: [], batch_id: null })
+      // Batch name agreed with HPI: "Scanner DD-MM-YYYY HH:MM:SS" (Irish time),
+      // used as the batch title exactly as sent. A new name = a new batch.
+      const batchName = `Scanner ${fmtDublinStamp(new Date())}`
+      if (!valid.length) return json({
+        sent: 0, added: 0, already: 0, batch_id: null, url: null, batch_name: batchName,
+        not_added: [], not_in_item_master: notInMaster
+      })
 
-      // Forward to HPI (server-to-server, Bearer = the shared key).
-      const base = String(env.HPI_API_URL).replace(/\/+$/, '')
+      // Forward to HPI (server-to-server, Bearer = the shared key). Agreed body:
+      // { batch_name, product_codes, sent_by } — nothing else.
+      const base = String(env.HPI_API_URL || 'https://app.homesavers-priceintelligence.workers.dev/api').replace(/\/+$/, '')
       const endpoint = /\/machine\/pricing\/scanner$/.test(base) ? base : `${base}/machine/pricing/scanner`
       let piRes
       try {
         const resp = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${env.HPI_SCANNER_KEY}` },
-          body: JSON.stringify({ item_codes: valid, title: `Homesavers Scanner ${new Date().toISOString().slice(0, 10)}` })
+          body: JSON.stringify({
+            batch_name:    batchName,
+            product_codes: valid,
+            sent_by:       session.display_name || session.username || null
+          })
         })
         const text = await resp.text()
         let data = null; try { data = text ? JSON.parse(text) : null } catch {}
+        if (resp.status === 401) return err('Price Intelligence refused the key (401). The Scanner\'s HPI_SCANNER_KEY and Price Intelligence\'s SCANNER_SECRET must hold the same value.', 502)
         if (!resp.ok) return err(`Price Intelligence rejected the send (${resp.status})${data?.error?.message ? ': ' + data.error.message : ''}`, 502)
         piRes = data || {}
       } catch (e) {
@@ -2756,12 +2779,14 @@ export async function onRequest(context) {
       }
 
       return json({
-        sent:    valid.length,
-        added:   piRes.added ?? 0,
-        already: piRes.already ?? 0,
-        unknown: piRes.unknown ?? [],        // in our master but not HPI's
-        not_in_item_master: notInMaster,     // not in our master, never sent
-        batch_id: piRes.batch_id ?? null
+        sent:       valid.length,
+        added:      piRes.added ?? 0,
+        already:    piRes.already ?? 0,
+        batch_id:   piRes.batch_id ?? null,
+        url:        piRes.url ?? null,
+        batch_name: batchName,
+        not_added:  Array.isArray(piRes.not_added) ? piRes.not_added : [],  // in our master, not HPI's
+        not_in_item_master: notInMaster      // not in our master, never sent
       })
     }
 
@@ -4435,9 +4460,10 @@ export async function onRequest(context) {
         // Default ON when the row is absent, so a fresh deploy shows the module.
         competition_enabled: byKey.competition_enabled !== 'false',
         // Whether the "Send to Price Intelligence" button in Reports is live —
-        // true only once both the HPI endpoint URL and the shared key are set
-        // as Worker env vars. Hides a dead button until it's configured.
-        hpi_pricing_enabled: !!(env.HPI_API_URL && env.HPI_SCANNER_KEY),
+        // true once the shared key HPI_SCANNER_KEY is set as a Worker env var
+        // (the HPI address is fixed; HPI_API_URL may override it). Hides a dead
+        // button until it's configured.
+        hpi_pricing_enabled: !!env.HPI_SCANNER_KEY,
         retention: {
           live_days:    liveDays,
           archive_days: archiveDays,
