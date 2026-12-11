@@ -35,3 +35,18 @@ BEGIN
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END $function$;
+
+-- 2026-12-11: Reports -> Promotions. In-date promotions joined to the product master.
+CREATE OR REPLACE FUNCTION report_promotions()
+RETURNS TABLE (promo_id text, promo_name text, offer_type text, offer_qty numeric, offer_price numeric,
+  start_date date, end_date date, product_id text, description text, selling_price numeric,
+  category text, subcategory text, supplier text)
+LANGUAGE sql STABLE AS $$
+  SELECT p.promo_id, p.promo_name, p.offer_type, p.offer_qty::numeric, p.offer_price::numeric,
+         p.start_date, p.end_date, p.product_id, pm.product_description, pm.selling_price::numeric,
+         pm.category::text, pm.subcategory::text, pm.supplier::text
+  FROM promotions p
+  LEFT JOIN LATERAL (SELECT * FROM product_master m WHERE m.product_code = p.product_id LIMIT 1) pm ON true
+  WHERE (now() AT TIME ZONE 'Europe/Dublin')::date BETWEEN p.start_date AND p.end_date
+  ORDER BY p.promo_name, pm.product_description
+$$;

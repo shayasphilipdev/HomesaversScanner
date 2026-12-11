@@ -154,6 +154,9 @@ export const getBmReductions = ({ from, to } = {}) => {
   return request('/reports/bm-reductions' + (q.toString() ? `?${q}` : ''))
 }
 
+// Promotions report — today's promotions with product details. Returns { rows: [...] }.
+export const getPromotionsReport = () => request('/reports/promotions')
+
 // Every scan lookup is bounded. request() is a bare fetch with no
 // AbortController, so an unbounded lookup can wait forever on shop wifi — a
 // socket that connects and then never answers never rejects. Left unbounded

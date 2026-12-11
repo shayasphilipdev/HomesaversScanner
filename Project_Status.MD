@@ -4301,6 +4301,31 @@ scanning) and the DB size alarm crossing 60%+.
    quick guides + covering email, and a one-page scanner sheet for keeping the
    UPC check digit (UPC-A / UPC-E0 "Check Transmit" ON).
 
+## Done 2026-12-08 — D1 archive read limit guard
+
+- **Why:** Cloudflare sent a notice saying D1 reads were blocked (free tier: 5M rows read a day, UTC).
+  Once that's hit, **every** D1 read fails until 00:00 UTC. The cause wasn't proven (the analytics need
+  the Cloudflare API token). The likely cause: all-stores `/reports/archive` reads filtered by type,
+  each scanning about 600k rows. The email jobs read only about 25k–100k each.
+- **Daily cap:** `d1All()` in `[[route]].js` wraps every Pages-Function D1 read. It checks
+  `d1_usage_today()` before running and adds `meta.rows_read` via `d1_usage_add()` after
+  (Supabase table `d1_usage_daily`). At **3M** rows it stops: `/reports/archive` returns 429 "Older
+  records are paused until 00:00 UTC". This leaves 2M of headroom for the archiver Worker. It's used
+  by `/reports/archive`, the dept-check-week breakdown and the aging query.
+- **Index:** `idx_archive_nonj_created (created_at_ms) WHERE task_type <> 'J'`, which covers only the
+  316 of about 643k rows that aren't Department Check (in `d1-archive-schema.sql`). When the report
+  wants no J, `/reports/archive` adds the literal `task_type <> 'J'` so D1 uses this index. Those reads
+  are now a few hundred rows. Reports that include Department Check read in date order as before.
+- **Watch:** a full-table `COUNT(*)` on the archive reads about 650k rows, so avoid it in tests.
+
+## Done 2026-12-11 — Promotions sync card and Promotions report
+
+- **Settings → Data Sync:** a Promotions card. `sync-promotions.py` now posts each run (kind
+  `promotions`, failures included) to `/sync-runs`; `/admin/sync-runs` always includes its latest 5.
+- **Reports → Promotions** (between HO records and Dead Stock, all users): today's offers joined to
+  the product master. `GET /reports/promotions` → `report_promotions()`. Search, plus Offer Name /
+  Offer Type / Category / Supplier filters, and an Excel download.
+
 ---
 
 ## 12. Known issues / watch-outs

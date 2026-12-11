@@ -3350,14 +3350,15 @@ export async function onRequest(context) {
       })
       // The nightly app backup runs once a day, so busy kinds could push it out
       // of the 40-row window: always include its latest few.
-      const backups = await db.select('sync_runs', {
+      // Same for the daily promotions sync.
+      const daily = (await Promise.all(['backup', 'promotions'].map(k => db.select('sync_runs', {
         select: 'id,kind,file_name,file_size_bytes,records_imported,records_skipped,status,message,started_at,finished_at',
-        kind:   'eq.backup',
+        kind:   `eq.${k}`,
         order:  'finished_at.desc',
         limit:  '5'
-      }).catch(() => [])
+      }).catch(() => [])))).flat()
       const seen = new Set(rows.map(r => r.id))
-      return json(rows.concat(backups.filter(r => !seen.has(r.id))))
+      return json(rows.concat(daily.filter(r => !seen.has(r.id))))
     }
 
     // GET /admin/capacity — DB + storage usage, restricted to the strict
@@ -4026,6 +4027,13 @@ export async function onRequest(context) {
         p_from: from ? new Date(from).toISOString() : null,
         p_to:   to   ? new Date(to).toISOString()   : null
       })
+      return json({ rows: Array.isArray(rows) ? rows : [] })
+    }
+
+    // GET /reports/promotions — today's promotions (about 2-3k rows) joined to
+    // the product master. Filtered in the browser. See report_promotions().
+    if (path === '/reports/promotions' && method === 'GET') {
+      const rows = await db.rpc('report_promotions', {})
       return json({ rows: Array.isArray(rows) ? rows : [] })
     }
 

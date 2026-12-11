@@ -6,7 +6,7 @@ import {
   bulkDeleteTaskRecords, deleteJkMatching,
   adminListTemplates, getStoreTaskReportRows,
   clearToken, getProductMaster, getProductMasterFilters,
-  getSpacePlanReport, getCompetitorReport, sendToPricing, sendToPriceIntelligence, getBmReductions,
+  getSpacePlanReport, getCompetitorReport, sendToPricing, sendToPriceIntelligence, getBmReductions, getPromotionsReport,
   reverseTaskRecordStatus, getDuplicateKeys,
   getMessageRecipients, assignTaskRecord, unassignTaskRecord
 } from '../lib/api.js'
@@ -59,6 +59,7 @@ const STATUS_LABEL = {
 
 const SUBTITLES = {
   hq:         'HO task records — error reports from stores',
+  promotions: 'Promotions — offers running today, from the daily PromotionMaster file',
   bmreductions:'Dead Stock — one-off / clearance B&M products from Department Check',
   store:      'Store tasks — operational checklist completions',
   expiry:     'Expiry Overview — Reduce-to-Clear activity across sweeps',
@@ -84,6 +85,7 @@ export default function Reports() {
         </div>
         <div className="flex-row" style={{ gap: 6, flexWrap: 'wrap' }}>
           <button className={`btn btn-sm ${tab === 'hq' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setTab('hq')}>HO records</button>
+          <button className={`btn btn-sm ${tab === 'promotions' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setTab('promotions')}>Promotions</button>
           {isBO && (
             <button className={`btn btn-sm ${tab === 'bmreductions' ? 'btn-primary' : 'btn-outline'}`} onClick={() => setTab('bmreductions')}>Dead Stock</button>
           )}
@@ -102,6 +104,7 @@ export default function Reports() {
         </div>
       </div>
       {tab === 'hq'        && <HQReports />}
+      {tab === 'promotions' && <PromotionsReport />}
       {tab === 'bmreductions' && isBO && <BMReductionsReport />}
       {tab === 'store'     && <StoreTaskReports />}
       {tab === 'expiry'    && isBO && <ExpiryReport />}
@@ -307,6 +310,137 @@ async function authedFetch(url) {
     throw new Error(`Server returned ${res.status}${which}${why ? `: ${why}` : ''}`)
   }
   return res
+}
+
+// ── Promotions ────────────────────────────────────────────────────────────────
+// Offers running today (promotions table, synced daily at 06:30) joined to the
+// product master. Small (about 2-3k rows), so it loads once and filters here.
+const PR_KEYS    = ['promo_id','promo_name','offer_type','offer_qty','offer_price','start_date','end_date','product_id','description','selling_price','category','subcategory','supplier']
+const PR_HEADERS = ['Promo ID','Offer Name','Offer Type','Offer Qty','Offer Price','Start','End','Product ID','Description','Selling Price','Category','Subcategory','Supplier']
+const PR_MAX_SHOWN = 1000
+const PR_EMPTY_FILTERS = { promo_name: [], offer_type: [], category: [], supplier: [] }
+const prMoney = v => v != null && v !== '' ? `€${Number(v).toFixed(2)}` : ''
+const prDate  = v => { if (!v) return ''; const [y, m, d] = String(v).split('-'); return `${d}/${m}/${y.slice(2)}` }
+
+function PromotionsReport() {
+  const toast = useToast()
+  const [rows, setRows]       = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError]     = useState('')
+  const [downloading, setDownloading] = useState(false)
+  const [filters, setFilters] = useState(PR_EMPTY_FILTERS)
+  const [draftQ, setDraftQ]   = useState('')
+
+  const load = () => {
+    setLoading(true); setError('')
+    getPromotionsReport()
+      .then(d => setRows(Array.isArray(d?.rows) ? d.rows : []))
+      .catch(e => { setError(e.message); setRows([]) })
+      .finally(() => setLoading(false))
+  }
+  useEffect(load, [])
+
+  const options = useMemo(() => {
+    const uniq = key => [...new Set(rows.map(r => r[key]).filter(Boolean))].sort()
+    return { promo_name: uniq('promo_name'), offer_type: uniq('offer_type'), category: uniq('category'), supplier: uniq('supplier') }
+  }, [rows])
+
+  const q = draftQ.trim().toLowerCase()
+  const filtered = useMemo(() => rows.filter(r =>
+    Object.keys(PR_EMPTY_FILTERS).every(k => !filters[k].length || filters[k].includes(r[k])) &&
+    (!q || [r.promo_id, r.promo_name, r.product_id, r.description].some(v => String(v || '').toLowerCase().includes(q)))
+  ), [rows, filters, q])
+
+  const setFilter    = (k, v) => setFilters(f => ({ ...f, [k]: v }))
+  const anyFilter    = Object.values(filters).some(a => a.length) || !!q
+  const clearFilters = () => { setFilters(PR_EMPTY_FILTERS); setDraftQ('') }
+
+  const distinctPromos = useMemo(() => new Set(filtered.map(r => r.promo_id)).size, [filtered])
+  const shown = filtered.slice(0, PR_MAX_SHOWN)
+
+  const exportExcel = async () => {
+    if (!filtered.length) { toast.error('Nothing to export.'); return }
+    setDownloading(true)
+    try {
+      await downloadExcel(`Promotions - ${new Date().toISOString().slice(0, 10)}.xlsx`, filtered, PR_KEYS, PR_HEADERS)
+    } catch (e) { toast.error(e.message) } finally { setDownloading(false) }
+  }
+
+  const ms = (key, label, ph) => (
+    <div className="filter-field filter-field--wide"><label>{label}</label>
+      <MultiSelectDropdown value={filters[key]} onChange={v => setFilter(key, v)}
+        options={options[key].map(x => ({ id: x, label: x }))} placeholder={ph} />
+    </div>
+  )
+
+  return (
+    <div className="card">
+      <div className="card-body report-filter-card">
+        <div className="filter-row">
+          <div className="filter-field filter-field--wide"><label>Search</label>
+            <input type="text" value={draftQ} onChange={e => setDraftQ(e.target.value)}
+              placeholder="Offer, promo ID, product ID or description" /></div>
+          {ms('promo_name', 'Offer Name', 'All offers')}
+          {ms('offer_type', 'Offer Type', 'All types')}
+          {ms('category',   'Category',   'All categories')}
+          {ms('supplier',   'Supplier',   'All suppliers')}
+          <div className="filter-actions">
+            <button className="btn btn-sm btn-outline" onClick={load} disabled={loading}>
+              {loading ? <><span className="spinner spinner-dark" /> Loading…</> : '↻ Refresh'}
+            </button>
+            <button className="btn btn-sm btn-outline" onClick={exportExcel} disabled={downloading || !filtered.length}>
+              {downloading ? <><span className="spinner spinner-dark" /> Preparing…</> : '↓ Excel'}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-row" style={{ gap: 8, marginBottom: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span className="note" style={{ fontSize: 12 }}>
+            {loading ? 'Loading…'
+              : `${filtered.length.toLocaleString('en-IE')} product${filtered.length !== 1 ? 's' : ''} · ${distinctPromos.toLocaleString('en-IE')} offer${distinctPromos !== 1 ? 's' : ''}`}
+          </span>
+          {anyFilter && <button className="btn btn-sm btn-outline" onClick={clearFilters}>✕ Clear filters</button>}
+        </div>
+
+        {error && <div className="login-error" style={{ marginBottom: 8 }}>{error}</div>}
+        {!loading && !filtered.length && !error && <p className="note">No promotions{anyFilter ? ' match these filters' : ' running today'}.</p>}
+
+        {!!shown.length && (
+          <>
+            <div className="table-wrap table-wrap--tall">
+              <table>
+                <thead><tr>{PR_HEADERS.map(h => <th key={h} style={{ whiteSpace: 'nowrap' }}>{h}</th>)}</tr></thead>
+                <tbody>
+                  {shown.map((r, i) => (
+                    <tr key={i}>
+                      <td className="td-code">{r.promo_id}</td>
+                      <td style={{ minWidth: 180 }}>{r.promo_name}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{r.offer_type}</td>
+                      <td>{r.offer_qty ?? ''}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{prMoney(r.offer_price)}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{prDate(r.start_date)}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{prDate(r.end_date)}</td>
+                      <td className="td-code" style={{ whiteSpace: 'nowrap' }}>{r.product_id}</td>
+                      <td style={{ minWidth: 180 }}>{r.description || <span className="td-muted">Not in product master</span>}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{prMoney(r.selling_price)}</td>
+                      <td>{r.category}</td>
+                      <td>{r.subcategory}</td>
+                      <td>{r.supplier}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {filtered.length > shown.length && (
+              <p className="note" style={{ fontSize: 12, marginTop: 8 }}>
+                Showing the first {PR_MAX_SHOWN.toLocaleString('en-IE')} of {filtered.length.toLocaleString('en-IE')} rows — use <strong>↓ Excel</strong> for the full list.
+              </p>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  )
 }
 
 // ── Dead Stock ────────────────────────────────────────────────────────────────

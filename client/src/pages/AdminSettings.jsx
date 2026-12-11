@@ -524,6 +524,7 @@ function SyncDashboard({ syncRuns, onRefresh, values, toast }) {
   const bmRuns       = syncRuns.filter(r => r.kind === 'bm_daily').slice(0, 5)
   const manifestRuns = syncRuns.filter(r => r.kind === 'manifest').slice(0, 5)
   const backupRuns   = syncRuns.filter(r => r.kind === 'backup').slice(0, 5)
+  const promoRuns    = syncRuns.filter(r => r.kind === 'promotions').slice(0, 5)
 
   return (
     <div style={{ marginBottom: 20 }}>
@@ -548,6 +549,15 @@ function SyncDashboard({ syncRuns, onRefresh, values, toast }) {
           sheetDefault={values.prices_sync_sheet || '1'}
           endpoint="/prices/upload-excel"
           syncCmd="run_sync.bat prices"
+          toast={toast}
+        />
+        <SyncCard
+          title="Promotions"
+          icon="🏷️"
+          runs={promoRuns}
+          rowsLabel="promotion rows"
+          footnote="Pulled automatically every day at 06:30 from PromotionMaster_YYYY_MM_DD VRS.xlsx (Task Scheduler job 'Homesavers Promotions Sync'). First tab only, in-date offers only; offers that drop out are removed only after the whole file has loaded. Red = a run failed."
+          syncCmd="sync-promotions.py"
           toast={toast}
         />
         <SyncCard

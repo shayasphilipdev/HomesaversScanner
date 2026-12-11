@@ -102,52 +102,86 @@ def read_rows(path, today):
         wb.close()
 
 
+def record_run(*, file_name, file_size, imported, skipped, status, message, started_at):
+    """Post the run to /api/sync-runs (kind 'promotions') for Settings -> Data Sync."""
+    try:
+        secret = open(sp.SECRET_FILE, encoding="utf-8").read().strip()
+        http("POST", f"{sp.BASE_URL}/api/sync-runs", timeout=30,
+             headers={"X-Sync-Secret": secret, "Content-Type": "application/json"},
+             json={"kind": "promotions", "file_name": file_name, "file_size_bytes": file_size,
+                   "records_imported": imported, "records_skipped": skipped,
+                   "status": status, "message": message, "started_at": started_at})
+    except Exception as e:
+        log(f"Could not record run to dashboard: {e}", "WARN")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     log("=== Promotions sync starting ===")
+    started_at = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).isoformat() + "Z"
     today = dt.date.today()
+    file_name, file_size = None, None
 
-    path = latest_file()
+    def fail(msg):
+        log(f"FAILED: {msg}", "ERROR")
+        if not args.dry_run:
+            record_run(file_name=file_name, file_size=file_size, imported=0, skipped=0,
+                       status="error", message=msg, started_at=started_at)
+        sys.exit(1)
+
+    try:
+        path = latest_file()
+    except Exception as e:
+        fail(str(e))
+    file_name, file_size = path.name, path.stat().st_size
     log(f"File: {path.name}")
     if not re.search(today.strftime("%Y_%m_%d"), path.name):
         log(f"Newest file is not today's ({today:%Y_%m_%d}) -- using it anyway.", "WARN")
 
-    total, stated, rows = read_rows(path, today)
+    try:
+        total, stated, rows = read_rows(path, today)
+    except Exception as e:
+        fail(f"Could not read the file: {e}")
     log(f"First tab: {total} rows, file says {stated}; in date today: {len(rows)}")
     if stated is not None and total != stated:
-        log(f"FAILED: file has {total} rows but says {stated} -- incomplete file, nothing changed.", "ERROR")
-        sys.exit(1)
+        fail(f"file has {total} rows but says {stated} -- incomplete file, nothing changed.")
     rows = [r for r in rows if r["promo_id"] and r["product_id"]]
     if not rows:
-        log("FAILED: no in-date promotions -- nothing changed.", "ERROR")
-        sys.exit(1)
+        fail("no in-date promotions -- nothing changed.")
     if args.dry_run:
         log(f"DRY RUN -- would upload {len(rows)} rows. Sample: {rows[0]}")
         return
 
     secret = open(sp.SECRET_FILE, encoding="utf-8").read().strip()
     headers = {"X-Sync-Secret": secret, "Content-Type": "application/json"}
-    # Server clock, taken BEFORE the upload: rows older than this after a full
-    # upload are the drop-outs.
-    cutoff = http("GET", f"{sp.BASE_URL}/api/sync/server-time", headers=headers, timeout=30).json().get("now")
-    if not cutoff:
-        log("FAILED: no server time -- nothing changed.", "ERROR"); sys.exit(1)
+    try:
+        # Server clock, taken BEFORE the upload: rows older than this after a
+        # full upload are the drop-outs.
+        cutoff = http("GET", f"{sp.BASE_URL}/api/sync/server-time", headers=headers, timeout=30).json().get("now")
+        if not cutoff:
+            fail("no server time -- nothing changed.")
 
-    for i in range(0, len(rows), CHUNK):
-        resp = http("POST", f"{sp.BASE_URL}/api/promotions/sync", headers=headers,
-                    json=rows[i:i + CHUNK], timeout=(15, 120))
-        if not resp.ok:
-            log(f"FAILED chunk {i // CHUNK + 1}: HTTP {resp.status_code} {resp.text[:300]} -- no flush.", "ERROR")
-            sys.exit(1)
-        log(f"Chunk {i // CHUNK + 1}: written={resp.json().get('written')}")
+        for i in range(0, len(rows), CHUNK):
+            resp = http("POST", f"{sp.BASE_URL}/api/promotions/sync", headers=headers,
+                        json=rows[i:i + CHUNK], timeout=(15, 120))
+            if not resp.ok:
+                fail(f"chunk {i // CHUNK + 1}: HTTP {resp.status_code} {resp.text[:300]} -- no flush.")
+            log(f"Chunk {i // CHUNK + 1}: written={resp.json().get('written')}")
 
-    d = http("POST", f"{sp.BASE_URL}/api/promotions/flush-stale", headers=headers,
-             json={"before": cutoff}, timeout=120)
-    if not d.ok:
-        log(f"Flush failed: HTTP {d.status_code} {d.text[:300]}", "ERROR"); sys.exit(1)
-    log(f"Flushed {d.json().get('deleted', 0)} promotion row(s) no longer in the file.")
+        d = http("POST", f"{sp.BASE_URL}/api/promotions/flush-stale", headers=headers,
+                 json={"before": cutoff}, timeout=120)
+        if not d.ok:
+            fail(f"flush: HTTP {d.status_code} {d.text[:300]}")
+    except SystemExit:
+        raise
+    except Exception as e:
+        fail(f"{type(e).__name__}: {e}")
+    flushed = d.json().get('deleted', 0)
+    log(f"Flushed {flushed} promotion row(s) no longer in the file.")
+    record_run(file_name=file_name, file_size=file_size, imported=len(rows), skipped=0,
+               status="ok", message=f"{flushed} dropped out", started_at=started_at)
     log("=== Promotions sync finished OK ===")
 
 
