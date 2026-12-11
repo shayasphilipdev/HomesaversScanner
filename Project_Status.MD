@@ -4325,6 +4325,11 @@ scanning) and the DB size alarm crossing 60%+.
 - **Reports → Promotions** (between HO records and Dead Stock, all users): today's offers joined to
   the product master. `GET /reports/promotions` → `report_promotions()`. Search, plus Offer Name /
   Offer Type / Category / Supplier filters, and an Excel download.
+- **Offer type names (report only):** `Amount` shows as **Multibuy**, `Combo Offer @Amount` as
+  **Mix & Match**, Percentage unchanged — mapped in the browser (`PR_TYPE_LABEL` in `Reports.jsx`),
+  so the table, filter and Excel all agree; the database keeps the file's values.
+  Filter order: Search, Offer Type, Category, Supplier, Offer Name (last).
+- Not yet checked in the browser.
 
 ---
 
