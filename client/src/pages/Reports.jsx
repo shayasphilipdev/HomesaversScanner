@@ -318,6 +318,8 @@ async function authedFetch(url) {
 const PR_KEYS    = ['promo_id','promo_name','offer_type','offer_qty','offer_price','start_date','end_date','product_id','description','selling_price','category','subcategory','supplier']
 const PR_HEADERS = ['Promo ID','Offer Name','Offer Type','Offer Qty','Offer Price','Start','End','Product ID','Description','Selling Price','Category','Subcategory','Supplier']
 const PR_MAX_SHOWN = 1000
+// Business names for the file's Offer Type 1 values (screen, filter and Excel).
+const PR_TYPE_LABEL = { 'Amount': 'Multibuy', 'Combo Offer @Amount': 'Mix & Match' }
 const PR_EMPTY_FILTERS = { promo_name: [], offer_type: [], category: [], supplier: [] }
 const prMoney = v => v != null && v !== '' ? `€${Number(v).toFixed(2)}` : ''
 const prDate  = v => { if (!v) return ''; const [y, m, d] = String(v).split('-'); return `${d}/${m}/${y.slice(2)}` }
@@ -334,7 +336,8 @@ function PromotionsReport() {
   const load = () => {
     setLoading(true); setError('')
     getPromotionsReport()
-      .then(d => setRows(Array.isArray(d?.rows) ? d.rows : []))
+      .then(d => setRows((Array.isArray(d?.rows) ? d.rows : [])
+        .map(r => ({ ...r, offer_type: PR_TYPE_LABEL[r.offer_type] || r.offer_type }))))
       .catch(e => { setError(e.message); setRows([]) })
       .finally(() => setLoading(false))
   }
@@ -380,10 +383,10 @@ function PromotionsReport() {
           <div className="filter-field filter-field--wide"><label>Search</label>
             <input type="text" value={draftQ} onChange={e => setDraftQ(e.target.value)}
               placeholder="Offer, promo ID, product ID or description" /></div>
-          {ms('promo_name', 'Offer Name', 'All offers')}
           {ms('offer_type', 'Offer Type', 'All types')}
           {ms('category',   'Category',   'All categories')}
           {ms('supplier',   'Supplier',   'All suppliers')}
+          {ms('promo_name', 'Offer Name', 'All offers')}
           <div className="filter-actions">
             <button className="btn btn-sm btn-outline" onClick={load} disabled={loading}>
               {loading ? <><span className="spinner spinner-dark" /> Loading…</> : '↻ Refresh'}
