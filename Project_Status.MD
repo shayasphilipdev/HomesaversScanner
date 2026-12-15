@@ -4328,7 +4328,25 @@ scanning) and the DB size alarm crossing 60%+.
 - **Offer type names (report only):** `Amount` shows as **Multibuy**, `Combo Offer @Amount` as
   **Mix & Match**, Percentage unchanged — mapped in the browser (`PR_TYPE_LABEL` in `Reports.jsx`),
   so the table, filter and Excel all agree; the database keeps the file's values.
-  Filter order: Search, Offer Type, Category, Supplier, Offer Name (last).
+  Filter order: Search, From, To, Offer Type, Category, Supplier, Offer Name (last).
+- **Date filter (2026-12-15):** From = Offer Start on/after, To = Offer End on/before (user's choice);
+  blank = no limit. Applies to the screen and the Excel. The table still holds only offers running
+  today, so these narrow today's list; future offers are not kept.
+- **Blank Description (18 of ~2,300 rows, checked 2026-12-15):** the report takes the name, category
+  and price from `product_master`, which is driven by `alt_barcodes` (primary row, active supplier).
+  All 18 are in the Item Master (`prices`), but `prices` has no item-name column:
+  - 12 are not in the Alt Barcode Master at all (e.g. `01-43-052-00`, product type 05 - Trial;
+    also 08 Promo/Deal Buy, 09 Events, 07 A/W Seasonal) — no name anywhere in the app;
+  - 2 are in `alt_barcodes` with no primary row (`01-09-291-00`, `01-09-251-00`);
+  - 4 have a primary row but are hidden by the active-supplier rule (`170508/09/11`, `HS000018`).
+  - **Fixed (same day):** `report_promotions()` now looks each product up directly — name and
+    supplier from `alt_barcodes` (primary row first), price and category from `prices` — instead of
+    through `product_master`. 0 rows without category or price.
+  - **Names now from the Item Master:** the file has `Item_Name` and `Supl_Id`; `sync-prices.py` now
+    loads them into new `prices.item_name` / `prices.supl_id` columns (`/prices/sync` stores them;
+    the manual `/prices/import` does not send them and leaves them alone). The report uses the Item
+    Master name and supplier first, falling back to `alt_barcodes`. A blank name shows
+    "No name in Item Master".
 - Not yet checked in the browser.
 
 ---

@@ -40,6 +40,8 @@ TRANSIENT_STATUS = {429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 
 # Excel header (after strip) → our DB field name
 COLUMN_MAP = {
     "EAN_Barcode":   "ean_barcode",   # primary key — rows without this are skipped
+    "Item_Name":     "item_name",     # product name (Promotions report)
+    "Supl_Id":       "supl_id",       # supplier name
     "ItemGroup":     "item_group",
     "ItemSubGrp_Id": "item_subgrp_id",
     "ProductType":   "product_type",

@@ -433,7 +433,7 @@ function PromotionsReport() {
                       <td style={{ whiteSpace: 'nowrap' }}>{prDate(r.start_date)}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>{prDate(r.end_date)}</td>
                       <td className="td-code" style={{ whiteSpace: 'nowrap' }}>{r.product_id}</td>
-                      <td style={{ minWidth: 180 }}>{r.description || <span className="td-muted">Not in product master</span>}</td>
+                      <td style={{ minWidth: 180 }}>{r.description || <span className="td-muted">No name in Item Master</span>}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>{prMoney(r.selling_price)}</td>
                       <td>{r.category}</td>
                       <td>{r.subcategory}</td>

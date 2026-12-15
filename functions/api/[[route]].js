@@ -1178,6 +1178,9 @@ export async function onRequest(context) {
         const cost        = r.cost          != null ? Number(String(r.cost).replace(/[^0-9.-]/g, ''))          : null
         byKey.set(ean, {
           ean_barcode:    ean,
+          // Item Master name + supplier (Promotions report). 2026-12-15.
+          item_name:      r.item_name ? String(r.item_name).trim() : null,
+          supl_id:        r.supl_id   ? String(r.supl_id).trim()   : null,
           item_group:     r.item_group     ? String(r.item_group).trim()     : null,
           item_subgrp_id: r.item_subgrp_id ? String(r.item_subgrp_id).trim() : null,
           product_type:   r.product_type   ? String(r.product_type).trim()   : null,

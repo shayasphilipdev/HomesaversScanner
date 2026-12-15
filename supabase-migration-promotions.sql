@@ -50,3 +50,50 @@ LANGUAGE sql STABLE AS $$
   WHERE (now() AT TIME ZONE 'Europe/Dublin')::date BETWEEN p.start_date AND p.end_date
   ORDER BY p.promo_name, pm.product_description
 $$;
+
+-- 2026-12-15: look up each product directly instead of through product_master
+-- (which needs a primary alt_barcodes row and an active supplier). Name and
+-- supplier from alt_barcodes (primary first), price and category from prices.
+CREATE OR REPLACE FUNCTION report_promotions()
+RETURNS TABLE (promo_id text, promo_name text, offer_type text, offer_qty numeric, offer_price numeric,
+  start_date date, end_date date, product_id text, description text, selling_price numeric,
+  category text, subcategory text, supplier text)
+LANGUAGE sql STABLE AS $$
+  SELECT p.promo_id, p.promo_name, p.offer_type, p.offer_qty::numeric, p.offer_price::numeric,
+         p.start_date, p.end_date, p.product_id, ab.item_name, pr.sale_rate::numeric,
+         pr.item_group::text, pr.item_subgrp_id::text, ab.supl_id::text
+  FROM promotions p
+  LEFT JOIN LATERAL (SELECT a.item_name, a.supl_id FROM alt_barcodes a
+                     WHERE a.ean_barcode = p.product_id
+                     ORDER BY a.is_primary DESC NULLS LAST, a.barcode_status ASC NULLS LAST
+                     LIMIT 1) ab ON true
+  LEFT JOIN LATERAL (SELECT x.sale_rate, x.item_group, x.item_subgrp_id FROM prices x
+                     WHERE x.ean_barcode = p.product_id LIMIT 1) pr ON true
+  WHERE (now() AT TIME ZONE 'Europe/Dublin')::date BETWEEN p.start_date AND p.end_date
+  ORDER BY p.promo_name, ab.item_name
+$$;
+
+-- 2026-12-15: product name and supplier now come from the Item Master.
+-- sync-prices.py loads Item_Name and Supl_Id into prices; the report uses them
+-- first and falls back to alt_barcodes.
+ALTER TABLE prices ADD COLUMN IF NOT EXISTS item_name text;
+ALTER TABLE prices ADD COLUMN IF NOT EXISTS supl_id text;
+CREATE OR REPLACE FUNCTION report_promotions()
+RETURNS TABLE (promo_id text, promo_name text, offer_type text, offer_qty numeric, offer_price numeric,
+  start_date date, end_date date, product_id text, description text, selling_price numeric,
+  category text, subcategory text, supplier text)
+LANGUAGE sql STABLE AS $$
+  SELECT p.promo_id, p.promo_name, p.offer_type, p.offer_qty::numeric, p.offer_price::numeric,
+         p.start_date, p.end_date, p.product_id,
+         COALESCE(pr.item_name, ab.item_name), pr.sale_rate::numeric,
+         pr.item_group::text, pr.item_subgrp_id::text, COALESCE(pr.supl_id, ab.supl_id::text)
+  FROM promotions p
+  LEFT JOIN LATERAL (SELECT x.item_name, x.supl_id, x.sale_rate, x.item_group, x.item_subgrp_id FROM prices x
+                     WHERE x.ean_barcode = p.product_id LIMIT 1) pr ON true
+  LEFT JOIN LATERAL (SELECT a.item_name, a.supl_id FROM alt_barcodes a
+                     WHERE a.ean_barcode = p.product_id
+                     ORDER BY a.is_primary DESC NULLS LAST, a.barcode_status ASC NULLS LAST
+                     LIMIT 1) ab ON true
+  WHERE (now() AT TIME ZONE 'Europe/Dublin')::date BETWEEN p.start_date AND p.end_date
+  ORDER BY p.promo_name, 9
+$$;
