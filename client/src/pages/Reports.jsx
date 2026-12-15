@@ -332,6 +332,9 @@ function PromotionsReport() {
   const [downloading, setDownloading] = useState(false)
   const [filters, setFilters] = useState(PR_EMPTY_FILTERS)
   const [draftQ, setDraftQ]   = useState('')
+  // Blank = no limit. From checks the Start date (on/after), To the End date (on/before).
+  const [from, setFrom]       = useState('')
+  const [to, setTo]           = useState('')
 
   const load = () => {
     setLoading(true); setError('')
@@ -351,12 +354,14 @@ function PromotionsReport() {
   const q = draftQ.trim().toLowerCase()
   const filtered = useMemo(() => rows.filter(r =>
     Object.keys(PR_EMPTY_FILTERS).every(k => !filters[k].length || filters[k].includes(r[k])) &&
+    (!from || String(r.start_date || '') >= from) &&
+    (!to   || (r.end_date && String(r.end_date) <= to)) &&
     (!q || [r.promo_id, r.promo_name, r.product_id, r.description].some(v => String(v || '').toLowerCase().includes(q)))
-  ), [rows, filters, q])
+  ), [rows, filters, q, from, to])
 
   const setFilter    = (k, v) => setFilters(f => ({ ...f, [k]: v }))
-  const anyFilter    = Object.values(filters).some(a => a.length) || !!q
-  const clearFilters = () => { setFilters(PR_EMPTY_FILTERS); setDraftQ('') }
+  const anyFilter    = Object.values(filters).some(a => a.length) || !!q || !!from || !!to
+  const clearFilters = () => { setFilters(PR_EMPTY_FILTERS); setDraftQ(''); setFrom(''); setTo('') }
 
   const distinctPromos = useMemo(() => new Set(filtered.map(r => r.promo_id)).size, [filtered])
   const shown = filtered.slice(0, PR_MAX_SHOWN)
@@ -383,6 +388,10 @@ function PromotionsReport() {
           <div className="filter-field filter-field--wide"><label>Search</label>
             <input type="text" value={draftQ} onChange={e => setDraftQ(e.target.value)}
               placeholder="Offer, promo ID, product ID or description" /></div>
+          <div className="filter-field"><label title="Offer Start date on or after">From (start)</label>
+            <input type="date" value={from} onChange={e => setFrom(e.target.value)} /></div>
+          <div className="filter-field"><label title="Offer End date on or before">To (end)</label>
+            <input type="date" value={to} onChange={e => setTo(e.target.value)} /></div>
           {ms('offer_type', 'Offer Type', 'All types')}
           {ms('category',   'Category',   'All categories')}
           {ms('supplier',   'Supplier',   'All suppliers')}
