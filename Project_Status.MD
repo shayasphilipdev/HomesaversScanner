@@ -4347,7 +4347,24 @@ scanning) and the DB size alarm crossing 60%+.
     the manual `/prices/import` does not send them and leaves them alone). The report uses the Item
     Master name and supplier first, falling back to `alt_barcodes`. A blank name shows
     "No name in Item Master".
+  - **Checked 2026-12-16** after the 07:00 Item Master sync: `prices.item_name` filled on all
+    102,799 rows; 2,436 promotion rows, 0 without a name (`01-43-052-00` = "CRUCIALS CAJUN 28g*",
+    B&M RETAIL LIMITED GBP).
 - Not yet checked in the browser.
+
+## Done 2026-12-16 — Email check; Jeff added to the Monday email
+
+- **All three email jobs checked from the logs — all sending, no errors:**
+  - Aging Report (Wed 08:00) — sent 16 Dec to shayas.philip, cc shayas.philip + chamya.herath.
+    The user first couldn't see it, then found it (check Junk; sender "Buying Admin").
+  - Dept Check Area Managers (Mon + Thu 08:00) — 14 Dec run sent to all 8 area managers,
+    bcc shayas.philip.
+  - Dept Check Weekly (Mon 09:00) — was going to **shayas.philip only**; Jeff was not on it.
+- **Jeff added:** `C:\Homesavers\scripts\dept-check-weekly.config.json` `recipients` is now
+  `shayas.philip@supplychain1.ie` + `Jeff Priestly <jeff@homesavers.ie>` (the name shows in the To
+  line; `smtplib` sends to the bare address). First send with Jeff: Mon 21 Dec 09:00. The config is
+  git-ignored — the live file is the only copy.
+- Test send (`--to shayas.philip@supplychain1.ie`) of the week-50 report received OK.
 
 ---
 
